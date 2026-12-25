@@ -264,6 +264,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
             CouiGroup(title = "外观与显示") {
                 SettingMenuRow(
                     title = "字体大小",
+                    icon = { FontSizeIcon() },
                     value = AppSettings.FONT_LABELS[AppSettings.fontIndex(context)],
                     options = AppSettings.FONT_LABELS,
                     selectedIndex = AppSettings.fontIndex(context),
@@ -275,6 +276,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                 CouiDivider()
                 SettingMenuRow(
                     title = "深色模式",
+                    icon = { SettingsIcon(CouiIcons.Filled.DarkLight) },
                     value = listOf("跟随系统", "浅色", "深色")[AppSettings.darkMode(context)],
                     options = listOf("跟随系统", "浅色", "深色"),
                     selectedIndex = AppSettings.darkMode(context),
@@ -287,6 +289,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                     CouiDivider()
                     SettingSwitchRow(
                         title = "高对比度模式",
+                        icon = { SettingsIcon(CouiIcons.Filled.Sun) },
                         desc = "开启后页面背景为纯黑色，关闭时为莫奈取色的深色背景。",
                         checked = highContrast,
                         onCheckedChange = {
@@ -301,6 +304,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
             CouiGroup(title = "隐私") {
                 SettingSwitchRow(
                     title = "在最近任务内隐藏应用",
+                    icon = { SettingsIcon(CouiIcons.Filled.SquareEyeClosed) },
                     desc = "开启后，多任务切换界面不再显示本应用的任务卡片。",
                     checked = hideRecents,
                     onCheckedChange = {
@@ -359,7 +363,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                 StorageDataRow(
                     title = "追溯码记录",
                     summary = if (usage.traceSessions == 0) "暂无追溯码记录 · 7 天自动清理"
-                    else "${usage.traceSessions} 次合集 · ${usage.traceImages} 张图片",
+                    else "${usage.traceSessions} 次合集 · 7 天自动清理",
                     dotColor = traceColor,
                     size = StorageUsageManager.formatBytes(usage.traceBytes),
                     action = "清理",
@@ -403,19 +407,11 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                     summary = "库存、流水、资料系统、备货与价格，打包保留最近 15 天",
                     onClick = { if (!backupBusy) doBackup() },
                     trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CouiText(
-                                text = if (backupBusy) "备份中…" else "立即备份",
-                                kind = CouiTextKind.ItemValue,
-                                color = pageColors.accent,
-                            )
-                            Icon(
-                                imageVector = CouiIcons.Filled.Next,
-                                contentDescription = null,
-                                tint = pageColors.summary,
-                                modifier = Modifier.padding(start = 5.dp).size(18.dp),
-                            )
-                        }
+                        CouiText(
+                            text = if (backupBusy) "备份中…" else "立即备份",
+                            kind = CouiTextKind.ItemValue,
+                            color = pageColors.accent,
+                        )
                     },
                 )
                 CouiDivider()
@@ -645,13 +641,6 @@ private fun ExportLogRow(onPick: (LogExporter.Kind) -> Unit) {
                 )
             },
             title = { CouiText(text = "导出诊断日志", kind = CouiTextKind.ItemTitle, color = pageColors.title) },
-            summary = {
-                CouiText(
-                    text = "扫描类日志 / 其他功能日志，按类型分别导出",
-                    kind = CouiTextKind.ItemSummary,
-                    color = pageColors.summary,
-                )
-            },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CouiText(
@@ -739,12 +728,33 @@ private fun formatBackupTime(millis: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(millis))
 
 @Composable
+private fun SettingsIcon(icon: ImageVector) {
+    val pageColors = CouiPageDefaults.themeColors()
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = pageColors.title,
+        modifier = Modifier.size(20.dp),
+    )
+}
+
+/** 字体大小图标：COUI 图标集没有字号图标，用大小两个字母表示。 */
+@Composable
+private fun FontSizeIcon() {
+    val pageColors = CouiPageDefaults.themeColors()
+    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+        Text("Aa", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pageColors.title, maxLines = 1)
+    }
+}
+
+@Composable
 private fun SettingMenuRow(
     title: String,
     value: String,
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val colors = CouiTheme.colorScheme
     val anchor = rememberCouiMenuAnchor()
@@ -752,6 +762,7 @@ private fun SettingMenuRow(
     Box(Modifier.fillMaxWidth().couiMenuAnchor(anchor)) {
         CouiItem(
             onClick = { anchor.open { expanded = true } },
+            icon = icon,
             title = { Text(title, fontSize = 15.sp, color = colors.onSurface) },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -787,10 +798,12 @@ private fun SettingSwitchRow(
     desc: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val colors = CouiTheme.colorScheme
     CouiItem(
         onClick = { onCheckedChange(!checked) },
+        icon = icon,
         title = { Text(title, fontSize = 15.sp, color = colors.onSurface) },
         summary = if (desc != null) {
             {
