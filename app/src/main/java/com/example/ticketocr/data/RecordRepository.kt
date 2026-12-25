@@ -132,6 +132,15 @@ class RecordRepository(private val context: Context) {
         }
     }
 
+    /** 设置页手动清理全部票据记录与共享原图；保护目录不动，清理后重建共享目录。 */
+    fun clearAll() {
+        root.listFiles()?.forEach { f ->
+            if (RetentionPolicy.keepProtected(f)) return@forEach
+            runCatching { f.deleteRecursively() }
+        }
+        sharedDir.mkdirs()
+    }
+
     /** 仅当源图位于缓存目录时删除（持久目录文件不动），回收抓拍/导入临时件。 */
     private fun deleteIfCacheTemp(file: File) {
         runCatching {

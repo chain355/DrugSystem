@@ -11,17 +11,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,21 +35,30 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ticketocr.settings.AppSettings
 import com.example.ticketocr.settings.BackupManager
 import com.example.ticketocr.settings.RecentsHider
+import com.example.ticketocr.settings.StorageUsage
+import com.example.ticketocr.settings.StorageUsageManager
 import com.example.ticketocr.ui.components.AppLargeTopBar
-import com.example.ticketocr.ui.components.PrimaryCapsuleButton
-import com.example.ticketocr.ui.components.SecondaryCapsuleButton
+import com.example.ticketocr.ui.components.ConfirmDialog
 import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.LogExporter
 import com.example.ticketocr.util.PermissionUtil
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.dialog.Dialog as CouiDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider as CouiDivider
@@ -54,17 +69,20 @@ import com.itos.coui.menu.Menu as CouiMenu
 import com.itos.coui.menu.couiMenuAnchor
 import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.switch.Switch
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** 设置：字体大小、深色模式、立即备份与数据导入。 */
+/** 设置：外观与显示、隐私、数据管理（数据统计/清理、备份导入、分类型导出日志）。 */
 class SettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,27 +100,51 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
+private enum class StorageConfirm { CLEAR_CACHE, CLEAR_TICKETS, CLEAR_TRACE }
+
 @Composable
 internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = false) {
     val context = LocalContext.current
     val colors = CouiTheme.colorScheme
+    val pageColors = CouiPageDefaults.themeColors()
     val backdrop = rememberAppBackdrop()
     val scope = rememberCoroutineScope()
-    // 导出/导入用原子开关防重复点击，不驱动整页重组；否则点按钮会让整页闪一下。
+    // 导出/导入/备份/清理用原子开关防重复点击，不驱动整页重组；否则点按钮会让整页闪一下。
     val exportBusy = remember { AtomicBoolean(false) }
     val importBusy = remember { AtomicBoolean(false) }
+    val backupLock = remember { AtomicBoolean(false) }
+    val clearLock = remember { AtomicBoolean(false) }
     val settingsScroll = rememberScrollState()
     val appBarBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
         canScroll = { settingsScroll.canScrollForward || settingsScroll.canScrollBackward },
     )
-    var backups by remember { mutableStateOf(BackupManager.listBackups()) }
+    var usage by remember { mutableStateOf(StorageUsage()) }
+    var usageLoaded by remember { mutableStateOf(false) }
+    var backups by remember { mutableStateOf<List<File>>(emptyList()) }
     var highContrast by remember { mutableStateOf(AppSettings.highContrast(context)) }
     var hideRecents by remember { mutableStateOf(AppSettings.hideInRecents(context)) }
-    var navCapsule by remember { mutableStateOf(AppSettings.navSelectionCapsule(context)) }
-    var navIconOnly by remember { mutableStateOf(AppSettings.navIconOnly(context)) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<StorageConfirm?>(null) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    suspend fun loadStats() {
+        val loaded = withContext(Dispatchers.IO) { StorageUsageManager.load(context) }
+        val loadedBackups = withContext(Dispatchers.IO) { BackupManager.listBackups() }
+        usage = loaded
+        backups = loadedBackups
+        usageLoaded = true
+    }
+
+    fun reloadStats() {
+        scope.launch { runCatching { loadStats() } }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { loadStats() }
     }
 
     var pendingExport by remember { mutableStateOf(LogExporter.Kind.SCAN) }
@@ -113,8 +155,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
             try {
                 val result = withContext(Dispatchers.IO) { LogExporter.export(context, kind) }
                 when (result) {
-                    is LogExporter.Result.Success ->
-                        toast("已导出：${result.file.absolutePath}")
+                    is LogExporter.Result.Success -> toast("已导出：${result.file.absolutePath}")
                     is LogExporter.Result.Failure -> toast(result.message)
                 }
             } finally {
@@ -140,6 +181,53 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
         }
     }
 
+    fun runClear(action: StorageConfirm) {
+        if (!clearLock.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    when (action) {
+                        StorageConfirm.CLEAR_CACHE -> {
+                            StorageUsageManager.clearAllCaches(context)
+                            "缓存已清理"
+                        }
+                        StorageConfirm.CLEAR_TICKETS -> {
+                            StorageUsageManager.clearTicketRecords(context)
+                            "票据记录已清理"
+                        }
+                        StorageConfirm.CLEAR_TRACE -> {
+                            StorageUsageManager.clearTraceRecords(context)
+                            "追溯码记录已清理"
+                        }
+                    }
+                }
+                loadStats()
+                toast(message)
+            } catch (t: Throwable) {
+                toast("清理失败：${t.message ?: "未知错误"}")
+            } finally {
+                clearLock.set(false)
+            }
+        }
+    }
+
+    fun doBackup() {
+        if (!backupLock.compareAndSet(false, true)) return
+        backupBusy = true
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) { BackupManager.backup(context) }
+                if (file != null) loadStats()
+                toast(if (file != null) "已备份到 ${file.absolutePath}" else "备份失败，请检查存储权限")
+            } catch (t: Throwable) {
+                toast("备份失败：${t.message ?: "未知错误"}")
+            } finally {
+                backupBusy = false
+                backupLock.set(false)
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || !importBusy.compareAndSet(false, true)) return@rememberLauncherForActivityResult
         scope.launch {
@@ -149,6 +237,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                 }
                 result.onSuccess {
                     toast("导入完成：库存 ${it.items} 条、流水 ${it.logs} 条、资料 ${it.libraryKeys} 项")
+                    reloadStats()
                 }.onFailure {
                     toast("导入失败：${it.message ?: "文件无法解析"}")
                 }
@@ -207,26 +296,6 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                         },
                     )
                 }
-                CouiDivider()
-                SettingSwitchRow(
-                    title = "导航选中胶囊",
-                    desc = "底部导航栏为当前选中项显示半透明胶囊背景。",
-                    checked = navCapsule,
-                    onCheckedChange = {
-                        navCapsule = it
-                        AppSettings.setNavSelectionCapsule(context, it)
-                    },
-                )
-                CouiDivider()
-                SettingSwitchRow(
-                    title = "导航纯图标模式",
-                    desc = "底部导航仅显示图标，隐藏文字标签。",
-                    checked = navIconOnly,
-                    onCheckedChange = {
-                        navIconOnly = it
-                        AppSettings.setNavIconOnly(context, it)
-                    },
-                )
             }
 
             CouiGroup(title = "隐私") {
@@ -242,105 +311,432 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                 )
             }
 
-            CouiGroup(title = "数据备份") {
-                var backupBusy by remember { mutableStateOf(false) }
-                Column(
-                    Modifier.fillMaxWidth().padding(
-                        horizontal = CouiPageDefaults.rowPadding,
-                        vertical = CouiPageDefaults.contentPadding,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "每天首次启动自动备份一次，只保留最近 15 天。\n" +
-                            "备份范围：库存明细、进货销售流水、资料系统（手录与编辑内容）。",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        "目录：" + BackupManager.backupDir().absolutePath,
-                        fontSize = 11.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                    PrimaryCapsuleButton(
-                        text = if (backupBusy) "处理中…" else "立即备份",
-                        onClick = {
-                            if (backupBusy) return@PrimaryCapsuleButton
-                            backupBusy = true
-                            scope.launch {
-                                try {
-                                    val file = withContext(Dispatchers.IO) { BackupManager.backup(context) }
-                                    backups = BackupManager.listBackups()
-                                    toast(if (file != null) "已备份到 ${file.absolutePath}" else "备份失败，请检查存储权限")
-                                } finally {
-                                    backupBusy = false
-                                }
-                            }
-                        },
-                        enabled = !backupBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    SecondaryCapsuleButton(
-                        text = "导入数据文件",
-                        onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        enabled = !backupBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            CouiGroup(title = "数据管理") {
+                val warnRed = if (CouiTheme.isDark) Color(0xFFFF6266) else Color(0xFFE5484D)
+                val ticketColor = Color(0xFF4056FF)
+                val traceColor = Color(0xFF0B86FF)
+                val cacheColor = Color(0xFFA15AF0)
+                val backupColor = Color(0xFFFF8A34)
 
-            CouiGroup(title = "导出日志") {
-                Column(
-                    Modifier.fillMaxWidth().padding(
-                        horizontal = CouiPageDefaults.rowPadding,
-                        vertical = CouiPageDefaults.contentPadding,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "扫描类日志包含 OCR 诊断、纠错记录、帧率记录和最近票据原图；" +
-                            "其他功能日志包含崩溃记录、运行记录与数据规模摘要。",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                    SecondaryCapsuleButton(
-                        text = "导出扫描类日志",
-                        onClick = { requestExport(LogExporter.Kind.SCAN) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    SecondaryCapsuleButton(
-                        text = "导出其他功能日志",
-                        onClick = { requestExport(LogExporter.Kind.OTHER) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            if (backups.isNotEmpty()) {
-                CouiGroup(title = "最近备份") {
-                    Column(
-                        Modifier.fillMaxWidth().padding(
-                            horizontal = CouiPageDefaults.rowPadding,
-                            vertical = CouiPageDefaults.contentPadding,
+                StorageHeaderRow(
+                    totalBytes = usage.totalBytes,
+                    loaded = usageLoaded,
+                    warnRed = warnRed,
+                    onClearAll = {
+                        if (usage.cacheBytes <= 0L) toast("缓存已为空")
+                        else confirm = StorageConfirm.CLEAR_CACHE
+                    },
+                )
+                StorageUsageBar(
+                    ticketBytes = usage.ticketBytes,
+                    traceBytes = usage.traceBytes,
+                    imageBytes = usage.cacheBytes,
+                    backupBytes = usage.backupBytes,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = CouiPageDefaults.rowPadding,
+                            end = CouiPageDefaults.rowPadding,
+                            top = 2.dp,
+                            bottom = 10.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        backups.take(5).forEach { file ->
-                            Text(
-                                file.name + "  ·  " + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                                    .format(Date(file.lastModified())),
-                                fontSize = 12.sp,
-                                color = colors.onSurfaceVariant,
+                )
+                CouiDivider()
+                StorageDataRow(
+                    title = "票据记录",
+                    summary = if (usage.ticketCount == 0) "暂无票据记录 · 7 天自动清理"
+                    else "${usage.ticketCount} 条 · 7 天自动清理",
+                    dotColor = ticketColor,
+                    size = StorageUsageManager.formatBytes(usage.ticketBytes),
+                    action = "清理",
+                    actionColor = pageColors.accent,
+                    onAction = {
+                        if (usage.ticketCount == 0) toast("暂无票据记录")
+                        else confirm = StorageConfirm.CLEAR_TICKETS
+                    },
+                )
+                CouiDivider()
+                StorageDataRow(
+                    title = "追溯码记录",
+                    summary = if (usage.traceSessions == 0) "暂无追溯码记录 · 7 天自动清理"
+                    else "${usage.traceSessions} 次合集 · ${usage.traceImages} 张图片",
+                    dotColor = traceColor,
+                    size = StorageUsageManager.formatBytes(usage.traceBytes),
+                    action = "清理",
+                    actionColor = pageColors.accent,
+                    onAction = {
+                        if (usage.traceSessions == 0) toast("暂无追溯码记录")
+                        else confirm = StorageConfirm.CLEAR_TRACE
+                    },
+                )
+                CouiDivider()
+                StorageDataRow(
+                    title = "图片缓存",
+                    summary = "预览图与临时导出文件",
+                    dotColor = cacheColor,
+                    size = StorageUsageManager.formatBytes(usage.cacheBytes),
+                    action = "清理",
+                    actionColor = pageColors.accent,
+                    onAction = {
+                        if (usage.cacheBytes <= 0L) toast("缓存已为空")
+                        else runClear(StorageConfirm.CLEAR_CACHE)
+                    },
+                )
+                CouiDivider()
+                StorageDataRow(
+                    title = "备份文件",
+                    summary = if (usage.backupCount == 0) "暂无备份文件"
+                    else "${usage.backupCount} 个 · 最近 ${formatBackupTime(usage.latestBackupAt)}",
+                    dotColor = backupColor,
+                    size = StorageUsageManager.formatBytes(usage.backupBytes),
+                    action = "管理",
+                    actionColor = pageColors.accent,
+                    onAction = {
+                        if (backups.isEmpty()) toast("暂无备份文件")
+                        else showBackupDialog = true
+                    },
+                )
+                CouiDivider()
+                DataActionRow(
+                    icon = CouiIcons.Filled.Share,
+                    title = "备份数据",
+                    summary = "库存、流水、资料系统、备货与价格，打包保留最近 15 天",
+                    onClick = { if (!backupBusy) doBackup() },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CouiText(
+                                text = if (backupBusy) "备份中…" else "立即备份",
+                                kind = CouiTextKind.ItemValue,
+                                color = pageColors.accent,
+                            )
+                            Icon(
+                                imageVector = CouiIcons.Filled.Next,
+                                contentDescription = null,
+                                tint = pageColors.summary,
+                                modifier = Modifier.padding(start = 5.dp).size(18.dp),
                             )
                         }
-                    }
-                }
+                    },
+                )
+                CouiDivider()
+                DataActionRow(
+                    icon = CouiIcons.Filled.CloudData,
+                    title = "导入数据",
+                    summary = "从导出的备份 zip 恢复，会覆盖当前对应的数据",
+                    onClick = {
+                        if (!backupBusy) {
+                            picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        }
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = CouiIcons.Filled.Next,
+                            contentDescription = null,
+                            tint = pageColors.summary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                )
+                CouiDivider()
+                ExportLogRow(onPick = { requestExport(it) })
+            }
+        }
+    }
+
+    val currentConfirm = confirm
+    if (currentConfirm != null) {
+        val (title, message, confirmText) = when (currentConfirm) {
+            StorageConfirm.CLEAR_CACHE -> Triple(
+                "清除全部缓存",
+                "将清理图片缓存、临时抓拍与导出临时文件。\n票据记录、追溯码记录和备份文件不会被删除。",
+                "清除",
+            )
+            StorageConfirm.CLEAR_TICKETS -> Triple(
+                "清理票据记录",
+                "将删除全部 ${usage.ticketCount} 条票据记录及关联原图，删除后无法恢复。",
+                "清理",
+            )
+            StorageConfirm.CLEAR_TRACE -> Triple(
+                "清理追溯码记录",
+                "将删除全部 ${usage.traceSessions} 次追溯码合集及 ${usage.traceImages} 张图片，删除后无法恢复。",
+                "清理",
+            )
+        }
+        ConfirmDialog(
+            title = title,
+            message = message,
+            confirmText = confirmText,
+            onConfirm = {
+                confirm = null
+                runClear(currentConfirm)
+            },
+            onDismiss = { confirm = null },
+        )
+    }
+
+    if (showBackupDialog) {
+        BackupListDialog(backups = backups, onDismiss = { showBackupDialog = false })
+    }
+}
+
+@Composable
+private fun StorageHeaderRow(
+    totalBytes: Long,
+    loaded: Boolean,
+    warnRed: Color,
+    onClearAll: () -> Unit,
+) {
+    val pageColors = CouiPageDefaults.themeColors()
+    CouiItem(
+        onClick = null,
+        icon = {
+            Icon(
+                imageVector = CouiIcons.Filled.Grid,
+                contentDescription = null,
+                tint = pageColors.title,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        title = { CouiText(text = "已用空间", kind = CouiTextKind.ItemTitle, color = pageColors.title) },
+        summary = {
+            CouiText(
+                text = (if (loaded) StorageUsageManager.formatBytes(totalBytes) else "统计中…") + " · 本地数据",
+                kind = CouiTextKind.ItemSummary,
+                color = pageColors.summary,
+            )
+        },
+        trailing = {
+            CouiText(
+                text = "清除全部缓存",
+                kind = CouiTextKind.ItemValue,
+                color = warnRed,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onClearAll)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+            )
+        },
+    )
+}
+
+/** 存储空间占比条：四类数据按字节数占比绘制，段间留 2dp 缝。 */
+@Composable
+private fun StorageUsageBar(
+    ticketBytes: Long,
+    traceBytes: Long,
+    imageBytes: Long,
+    backupBytes: Long,
+    modifier: Modifier = Modifier,
+) {
+    val total = ticketBytes + traceBytes + imageBytes + backupBytes
+    val dark = CouiTheme.isDark
+    val track = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    Row(
+        modifier = modifier
+            .height(10.dp)
+            .clip(RoundedCornerShape(50))
+            .background(track),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (total > 0L) {
+            val parts = listOf(
+                ticketBytes to Color(0xFF4056FF),
+                traceBytes to Color(0xFF0B86FF),
+                imageBytes to Color(0xFFA15AF0),
+                backupBytes to Color(0xFFFF8A34),
+            ).filter { it.first > 0L }
+            val minBytes = (total * 0.008).toLong().coerceAtLeast(1L)
+            parts.forEachIndexed { index, (bytes, color) ->
+                if (index > 0) Spacer(Modifier.width(2.dp))
+                Box(
+                    Modifier
+                        .weight(bytes.coerceAtLeast(minBytes).toFloat())
+                        .fillMaxHeight()
+                        .background(color),
+                )
             }
         }
     }
 }
+
+@Composable
+private fun StorageDataRow(
+    title: String,
+    summary: String,
+    dotColor: Color,
+    size: String,
+    action: String,
+    actionColor: Color,
+    onAction: () -> Unit,
+) {
+    val pageColors = CouiPageDefaults.themeColors()
+    CouiItem(
+        onClick = null,
+        icon = {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+            }
+        },
+        title = { CouiText(text = title, kind = CouiTextKind.ItemTitle, color = pageColors.title) },
+        summary = { CouiText(text = summary, kind = CouiTextKind.ItemSummary, color = pageColors.summary) },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CouiText(text = size, kind = CouiTextKind.ItemValue, color = pageColors.summary)
+                Spacer(Modifier.width(10.dp))
+                CouiText(
+                    text = action,
+                    kind = CouiTextKind.ItemValue,
+                    color = actionColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun DataActionRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    val pageColors = CouiPageDefaults.themeColors()
+    CouiItem(
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = pageColors.title,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        title = { CouiText(text = title, kind = CouiTextKind.ItemTitle, color = pageColors.title) },
+        summary = { CouiText(text = summary, kind = CouiTextKind.ItemSummary, color = pageColors.summary) },
+        trailing = trailing,
+    )
+}
+
+/** 导出诊断日志：保留按日志类型分别导出（扫描类 / 其他功能），入口与截图样式一致。 */
+@Composable
+private fun ExportLogRow(onPick: (LogExporter.Kind) -> Unit) {
+    val pageColors = CouiPageDefaults.themeColors()
+    val anchor = rememberCouiMenuAnchor()
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().couiMenuAnchor(anchor)) {
+        CouiItem(
+            onClick = { anchor.open { expanded = true } },
+            icon = {
+                Icon(
+                    imageVector = CouiIcons.Filled.ScanDocument,
+                    contentDescription = null,
+                    tint = pageColors.title,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+            title = { CouiText(text = "导出诊断日志", kind = CouiTextKind.ItemTitle, color = pageColors.title) },
+            summary = {
+                CouiText(
+                    text = "扫描类日志 / 其他功能日志，按类型分别导出",
+                    kind = CouiTextKind.ItemSummary,
+                    color = pageColors.summary,
+                )
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CouiText(
+                        text = "扫描类 / 功能类",
+                        kind = CouiTextKind.ItemValue,
+                        color = pageColors.summary,
+                    )
+                    Icon(
+                        imageVector = CouiIcons.Filled.Popup,
+                        contentDescription = "选择日志类型",
+                        tint = pageColors.summary,
+                        modifier = Modifier.padding(start = 5.dp).size(18.dp),
+                    )
+                }
+            },
+        )
+        CouiMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            items = listOf(
+                CouiMenuItem(value = LogExporter.Kind.SCAN, text = "导出扫描类日志"),
+                CouiMenuItem(value = LogExporter.Kind.OTHER, text = "导出其他功能日志"),
+            ),
+            onItemClick = { picked ->
+                expanded = false
+                onPick(picked.value)
+            },
+            anchor = anchor,
+            showSelectionCheckmark = false,
+        )
+    }
+}
+
+@Composable
+private fun BackupListDialog(backups: List<File>, onDismiss: () -> Unit) {
+    val dark = CouiTheme.isDark
+    val colors = CouiTheme.colorScheme
+    CouiDialog(
+        onDismissRequest = onDismiss,
+        title = "备份文件",
+        dark = dark,
+        material = CouiDialogDefaults.material(dark),
+        backdrop = rememberAppBackdrop(),
+        confirmAction = CouiDialogAction(text = "关闭", onClick = onDismiss),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "每天首次启动自动备份一次，只保留最近 15 天。",
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+            )
+            backups.take(6).forEach { file ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = file.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatBackupTime(file.lastModified()) + " · " +
+                            StorageUsageManager.formatBytes(file.length()),
+                        fontSize = 11.5.sp,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                "目录：${BackupManager.backupDir().absolutePath}",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatBackupTime(millis: Long): String =
+    SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(millis))
 
 @Composable
 private fun SettingMenuRow(

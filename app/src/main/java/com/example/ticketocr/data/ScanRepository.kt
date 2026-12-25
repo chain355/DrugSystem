@@ -196,6 +196,16 @@ class ScanRepository(private val context: Context) {
         persist()
     }
 
+    /** 设置页手动清理全部追溯码合集及其持久照片。 */
+    fun clearAll() {
+        sessions.toList().forEach { deleteImageDir(it.id) }
+        sessions.clear()
+        imagesDir.listFiles()?.forEach { dir ->
+            if (!RetentionPolicy.keepProtected(dir)) runCatching { dir.deleteRecursively() }
+        }
+        persist()
+    }
+
     /** 旧版本记录的照片仍在缓存目录：文件尚在时迁入持久目录，已被回收的保留记录条目。 */
     fun migrateLegacyImages() {
         var changed = false

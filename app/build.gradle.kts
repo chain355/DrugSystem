@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.ticketocr"
         minSdk = 31
         targetSdk = 37
-        versionCode = 243
-        versionName = "3.31.9"
+        versionCode = 244
+        versionName = "3.32.0"
 
         vectorDrawables { useSupportLibrary = true }
         ndk {

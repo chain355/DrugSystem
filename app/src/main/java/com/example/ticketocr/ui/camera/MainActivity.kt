@@ -920,7 +920,6 @@ class MainActivity : ComponentActivity() {
                         visible = showTopButton,
                     )
                 }
-                val settingsContext = LocalContext.current
                 NavigationBar(
                     backdrop = backdrop,
                     items = items,
@@ -930,8 +929,9 @@ class MainActivity : ComponentActivity() {
                     dark = CouiTheme.isDark,
                     unselectedColor = unselected,
                     hapticFeedbackEnabled = true,
-                    showSelectionIndicator = com.example.ticketocr.settings.AppSettings.navSelectionCapsule(settingsContext),
-                    showLabels = !com.example.ticketocr.settings.AppSettings.navIconOnly(settingsContext),
+                    // 导航选中胶囊固定关闭，纯图标模式固定开启（两项设置已从设置页移除）。
+                    showSelectionIndicator = false,
+                    showLabels = false,
                     onSelection = { idx ->
                         if (idx == 2) onOpenSettings() else onTabSelect(idx)
                     },

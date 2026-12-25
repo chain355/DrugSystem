@@ -11,8 +11,6 @@ object AppSettings {
     private const val KEY_HIGH_CONTRAST = "high_contrast"
     private const val KEY_LAST_BACKUP = "last_backup_day"
     private const val KEY_HIDE_RECENTS = "hide_in_recents"
-    private const val KEY_NAV_CAPSULE = "nav_selection_capsule"
-    private const val KEY_NAV_ICON_ONLY = "nav_icon_only"
 
     const val DARK_SYSTEM = 0
     const val DARK_LIGHT = 1
@@ -57,17 +55,11 @@ object AppSettings {
         prefs(context).edit().putBoolean(KEY_HIDE_RECENTS, enabled).apply()
     }
 
-    /** 底部导航选中项显示半透明胶囊。默认关闭。 */
-    fun navSelectionCapsule(context: Context): Boolean = prefs(context).getBoolean(KEY_NAV_CAPSULE, false)
+    /** 底部导航选中胶囊已移除设置项，固定关闭。 */
+    @Suppress("UNUSED_PARAMETER")
+    fun navSelectionCapsule(context: Context): Boolean = false
 
-    fun setNavSelectionCapsule(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_NAV_CAPSULE, enabled).apply()
-    }
-
-    /** 底部导航仅显示图标、隐藏文字。默认关闭。 */
-    fun navIconOnly(context: Context): Boolean = prefs(context).getBoolean(KEY_NAV_ICON_ONLY, false)
-
-    fun setNavIconOnly(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_NAV_ICON_ONLY, enabled).apply()
-    }
+    /** 底部导航纯图标模式已移除设置项，固定开启（隐藏文字标签）。 */
+    @Suppress("UNUSED_PARAMETER")
+    fun navIconOnly(context: Context): Boolean = true
 }
