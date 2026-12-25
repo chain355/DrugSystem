@@ -41,13 +41,20 @@ object ScanRecognizer {
     /** 本地优先：ZXing 解码 + 本地 OCR 抽码合并；本地为空才调云端兜底，结果合并去重。 */
     private suspend fun decodeWithFallback(app: TicketOcrApp, path: String): List<String> {
         val file = File(path)
-        val barcode = BarcodeDecoder.decodeFile(path)
+        // 条码解码失败不能阻断后面的本地 OCR 兜底（R8 / 异常图片 / 解码器异常都走这里）。
+        val barcode = runCatching { BarcodeDecoder.decodeFile(path) }
+            .onFailure {
+                OcrDebugLog.d("trace", "本地条码解码失败 [${it::class.java.name}]：${it.message}")
+            }
+            .getOrDefault(emptyList())
         var page: com.example.ticketocr.ocr.OcrPage? = null
         val ocr = runCatching {
             // 追溯码走高分辨率专用通道：关闭票据增强，检测框回原图裁切后再识别。
             // 已解出的条码数一并带进去，够了就不再白跑局部放大。
             page = app.localOcr.recognizeTrace(file, null, barcode.size)
             CodeTextExtractor.extract(page)
+        }.onFailure {
+            OcrDebugLog.d("trace", "本地 OCR 失败 [${it::class.java.name}]：${it.message}")
         }.getOrDefault(emptyList())
         // 条码 + 文字两路都还不足时，按「药品追溯码」标签位置裁切放大补解条码。
         // 条码 + 文字仍少于药盒标签数时，才按标签裁切放大快速补解（内部自己判断要不要跑）。

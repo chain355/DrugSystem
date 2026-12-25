@@ -290,10 +290,12 @@ class GalleryActivity : ComponentActivity() {
                 }
             }
             result.onFailure { throwable ->
+                OcrDebugLog.d("trace", "识别异常 [${throwable::class.java.name}]：${throwable.message}")
                 OcrDebugLog.flush(this@GalleryActivity)
                 withContext(Dispatchers.Main) {
                     recognizing = false
                     pendingSessionId = null
+                    showSellSheet = false
                     Toast.makeText(
                         this@GalleryActivity,
                         "识别失败：${throwable.message ?: "未知错误"}",

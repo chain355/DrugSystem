@@ -296,15 +296,25 @@ class ScanResultActivity : ComponentActivity() {
 
     /** 纯本地识别：ZXing 离线解码与本地 OCR 文本抽码双路互补，结果合并去重；不调用云端模型。 */
     private suspend fun decodeWithFallback(app: TicketOcrApp, path: String): List<String> {
-        val barcode = BarcodeDecoder.decodeFile(path)
+        val barcode = runCatching { BarcodeDecoder.decodeFile(path) }
+            .onFailure {
+                OcrDebugLog.d("trace", "本地条码解码失败 [${it::class.java.name}]：${it.message}")
+            }
+            .getOrDefault(emptyList())
         var page: com.example.ticketocr.ocr.OcrPage? = null
         val ocr = runCatching {
             page = app.localOcr.recognizeTrace(File(path), null, barcode.size)
             CodeTextExtractor.extract(page)
+        }.onFailure {
+            OcrDebugLog.d("trace", "本地 OCR 失败 [${it::class.java.name}]：${it.message}")
         }.getOrDefault(emptyList())
         // 条码 + 文字仍少于药盒标签数时，才按标签裁切放大快速补解（内部自己判断要不要跑）。
         val region = if (page != null) {
-            runCatching { TraceRegionDecoder.decode(path, page, barcode.size) }.getOrDefault(emptyList())
+            runCatching { TraceRegionDecoder.decode(path, page, barcode.size) }
+                .onFailure {
+                    OcrDebugLog.d("trace", "区域补解失败 [${it::class.java.name}]：${it.message}")
+                }
+                .getOrDefault(emptyList())
         } else {
             emptyList()
         }
