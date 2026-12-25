@@ -175,6 +175,9 @@ object LibraryText {
 
     private val SUMMARY_LABELS = setOf("功用", "功效", "定位")
 
+    /** 正文去重键：忽略空白与常见标点，供展示 / 复制全文去重使用。 */
+    fun dedupeKey(s: String): String = normalize(s)
+
     private fun normalize(s: String): String =
         s.trim().lowercase().replace(Regex("[\\s，。、：:；;“”\"'（）()]"), "")
 }

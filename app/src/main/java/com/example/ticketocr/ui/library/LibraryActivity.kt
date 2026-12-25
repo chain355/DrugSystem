@@ -65,6 +65,7 @@ import com.example.ticketocr.library.LibraryRepository
 import com.example.ticketocr.library.LibraryResult
 import com.example.ticketocr.library.LibrarySection
 import com.example.ticketocr.library.LibrarySub
+import com.example.ticketocr.ui.components.AppTopBar
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
@@ -473,9 +474,11 @@ private fun DetailOverlay(
                     .background(colors.background)
                     .statusBarsPadding(),
             ) {
+                // COUI 原生顶栏：返回键 + 渐变模糊；标题跟随当前资料卡。
+                AppTopBar(title = entry.title, onBack = onBack)
                 LazyColumn(
                     Modifier.fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item { LibraryEntryCard(entry = entry, onViewed = { onBack() }, onOpenSub = onOpenSub, onEdit = { onEdit(entry) }) }

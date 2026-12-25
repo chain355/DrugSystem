@@ -354,13 +354,29 @@ private fun richText(raw: String, forceRed: Boolean): AnnotatedString = buildAnn
     flush()
 }
 
-/** 拼接条目全文，供复制使用。 */
+/** 拼接条目全文，供复制使用；摘要/重复段落与正文相同时只保留带标签的正文一次。 */
 private fun fullText(entry: LibraryEntry): String = buildList {
     add(entry.title)
     if (entry.categoryLabel.isNotBlank()) add(entry.categoryLabel)
-    if (entry.summary.isNotBlank()) add(entry.summary)
-    entry.sections.forEach { s ->
-        if (s.text.isNotBlank()) add("【${s.label}】${cleanMarkdown(LibraryText.stripMarkup(s.text))}")
+
+    val seen = mutableSetOf<String>()
+    val bodySections = entry.sections.mapNotNull { section ->
+        val text = cleanMarkdown(LibraryText.stripMarkup(section.text))
+        if (text.isBlank()) null else section to text
+    }
+    // 摘要（中药功效 / 方剂功用 / 穴位定位）通常已是一段正文，重复时不再单独复制。
+    val summary = cleanMarkdown(LibraryText.stripMarkup(entry.summary))
+    if (summary.isNotBlank()) {
+        val key = LibraryText.dedupeKey(summary)
+        if (bodySections.none { LibraryText.dedupeKey(it.second) == key }) {
+            add(summary)
+            seen += key
+        }
+    }
+    bodySections.forEach { (section, text) ->
+        if (seen.add(LibraryText.dedupeKey(text))) {
+            add(if (section.label.isNotBlank()) "【${section.label}】$text" else text)
+        }
     }
 }.joinToString("\n")
 
