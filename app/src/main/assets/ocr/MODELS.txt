@@ -1,0 +1,8 @@
+本目录的 PP-OCRv4 ONNX 模型与字典已随 APK 内置，无需手动下载：
+  - ch_PP-OCRv4_det_infer.onnx       文本检测（DB）
+  - ch_ppocr_mobile_v2.0_cls_infer.onnx 方向分类（0° / 180°）
+  - ch_PP-OCRv4_rec_infer.onnx       文本识别（CTC）
+  - ppocr_keys_v1.txt               中文字典
+
+模型来源：PaddleOCR，经 RapidOCR(rapidocr-onnxruntime) 转为 ONNX 格式；
+模型版权归 PaddleOCR 所有。

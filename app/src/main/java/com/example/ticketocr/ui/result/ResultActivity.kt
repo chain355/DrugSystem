@@ -1,0 +1,384 @@
+package com.example.ticketocr.ui.result
+
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.example.ticketocr.R
+import com.example.ticketocr.TicketOcrApp
+import com.example.ticketocr.data.TicketRecord
+import com.example.ticketocr.export.DocxExporter
+import com.example.ticketocr.export.TicketTxtExporter
+import com.example.ticketocr.inventory.InventoryImporter
+import com.example.ticketocr.ocr.Normalize
+import com.example.ticketocr.ui.components.ImportResultDialog
+import com.example.ticketocr.ui.components.InventoryCompanyDialog
+import com.example.ticketocr.ui.theme.AppTheme
+import com.example.ticketocr.util.AnimUtil
+import com.example.ticketocr.util.CorrectionLog
+import com.example.ticketocr.util.OcrDebugLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class ResultActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_PATHS = "extra_paths"
+        /** 已完成识别的记录 id：相机页内弹窗识别成功后直入详情，不再重跑识别。 */
+        const val EXTRA_RECORD_ID = "extra_record_id"
+    }
+
+    private var state by mutableStateOf<UiState>(UiState.Loading())
+    private var dirty by mutableStateOf(false)
+    // 当前编辑矩阵的可变引用，供刷新 / 删除图片后同步更新。
+    private var matrixState: androidx.compose.runtime.MutableState<List<List<MutableList<String>>>>? = null
+    // 刷新重识别前的矩阵，用于比对提取结果是否发生变动。
+    private var pendingOldMatrix: List<List<MutableList<String>>>? = null
+    // 「导入库存」结论弹窗；非空即展示。
+    private var importOutcome by mutableStateOf<InventoryImporter.Outcome?>(null)
+    // 导入前待确认的未收录企业；非空时展示确认弹窗。
+    private var pendingImport by mutableStateOf<PendingImport?>(null)
+
+    private data class PendingImport(
+        val record: TicketRecord,
+        val matrix: List<List<MutableList<String>>>,
+        val companies: List<InventoryImporter.PendingCompany>,
+    )
+
+    private sealed interface UiState {
+        data class Loading(val progress: Int = 0, val stage: String = "") : UiState
+        data class Success(
+            val record: TicketRecord,
+            val matrix: List<List<MutableList<String>>>,
+        ) : UiState
+        data class Error(val message: String) : UiState
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val recordId = intent.getStringExtra(EXTRA_RECORD_ID)
+        val paths = intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty()
+        setContent {
+            AppTheme {
+                Box(Modifier.fillMaxSize()) {
+                    when (val s = state) {
+                        is UiState.Loading -> RecognizeLoadingPanel(progress = s.progress, stage = s.stage)
+
+                        is UiState.Error -> Box(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(s.message, color = Color(0xFFE5484D)) }
+
+                        is UiState.Success -> {
+                            if (s.record.isTableOnly) {
+                                val draftsMem = remember(s.record.id) {
+                                    mutableStateOf(buildTableDrafts(s.record))
+                                }
+                                TableResultScreen(
+                                    title = getString(R.string.result),
+                                    record = s.record,
+                                    drafts = draftsMem.value,
+                                    editable = true,
+                                    dirty = dirty,
+                                    onCellChange = { _, _, _, _ ->
+                                        dirty = true
+                                    },
+                                    onSave = { saveTableEdits(s.record, draftsMem.value) },
+                                    onBack = { finish() },
+                                    onExport = { exportTable(applyTableDrafts(s.record, draftsMem.value)) },
+                                    onRefresh = { refreshRecognize() },
+                                    onDeleteImage = { index -> removeTableImage(index, draftsMem.value) },
+                                )
+                            } else {
+                            val matrixMem = remember(s.record.id) { mutableStateOf(s.matrix) }
+                            matrixState = matrixMem
+                            TicketResultScreen(
+                                title = getString(R.string.result),
+                                record = s.record,
+                                matrix = matrixMem.value,
+                                editable = true,
+                                dirty = dirty,
+                                onCellChange = { itemIndex, drugIndex, fieldIndex, value, live ->
+                                    // 失效日期的空值兜底由组件实时写入，不算用户修改。
+                                    if (!(live && fieldIndex == MatrixSupport.F_EXPIRY)) dirty = true
+                                    matrixMem.value = matrixMem.value.mapIndexed { ii, drugs ->
+                                        if (ii != itemIndex) drugs
+                                        else MatrixSupport.applyCellEdit(drugs, drugIndex, fieldIndex, value, live)
+                                    }
+                                },
+                                onDeleteDrug = { itemIndex, drugIndex ->
+                                    dirty = true
+                                    val item = s.record.items.getOrNull(itemIndex)
+                                    matrixMem.value = matrixMem.value.mapIndexed { ii, drugs ->
+                                        if (ii != itemIndex) drugs
+                                        else {
+                                            val survivors = MatrixSupport.reclaimAfterDelete(drugs, drugIndex)
+                                            item?.let { MatrixSupport.backfillExpiry(it, survivors) }
+                                            survivors
+                                        }
+                                    }
+                                },
+                                onAddDrug = { itemIndex ->
+                                    dirty = true
+                                    val recordItem = s.record.items.getOrNull(itemIndex)
+                                    matrixMem.value = matrixMem.value.mapIndexed { ii, drugs ->
+                                        if (ii != itemIndex) drugs
+                                        else {
+                                            // 新增空白明细卡：供应商自动继承本票据的公司名。
+                                            val supplier = drugs
+                                                .map { it.getOrElse(MatrixSupport.F_SUPPLIER) { "" }.trim() }
+                                                .firstOrNull { it.isNotBlank() && it != "无" }
+                                                .orEmpty()
+                                                .ifBlank { recordItem?.fields?.get("供应商").orEmpty() }
+                                            drugs.toMutableList()
+                                                .apply { add(MatrixSupport.emptyDrugCol(supplier)) }
+                                        }
+                                    }
+                                },
+                                onSave = { saveEdits(s.record, matrixMem.value) },
+                                onDiscard = { },
+                                onBack = { finish() },
+                                onExport = { export(s.record, matrixMem.value) },
+                                onImportInventory = { importInventory(s.record, matrixMem.value) },
+                                onRefresh = { refreshRecognize() },
+                                onDeleteImage = { index -> deleteImage(index) },
+                            )
+                        }
+                    }
+                }
+                    pendingImport?.let { pending ->
+                        InventoryCompanyDialog(
+                            companies = pending.companies,
+                            onConfirm = { decisions ->
+                                pendingImport = null
+                                runImport(pending, decisions)
+                            },
+                            onCancel = {
+                                pendingImport = null
+                                Toast.makeText(this@ResultActivity, "已取消导入", Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
+                    importOutcome?.let { outcome ->
+                        ImportResultDialog(
+                            title = if (outcome.success) "导入完成" else "导入未完成",
+                            message = outcome.message,
+                            success = outcome.success,
+                            onDismiss = { importOutcome = null },
+                        )
+                    }
+            }
+        }
+            }
+        if (!recordId.isNullOrBlank()) {
+            loadById(recordId)
+        } else {
+            recognize(paths)
+        }
+    }
+
+    /** 按记录 id 直接加载已落盘结果（相机页内识别成功后直入），不重跑 OCR。 */
+    private fun loadById(id: String) {
+        val app = application as TicketOcrApp
+        lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { app.repository.get(id) }
+            }.onSuccess { record ->
+                withContext(Dispatchers.Main) {
+                    if (record == null) {
+                        state = UiState.Error("记录不存在或已清理")
+                    } else {
+                        state = UiState.Success(record, MatrixSupport.build(record))
+                    }
+                }
+            }.onFailure { throwable ->
+                withContext(Dispatchers.Main) {
+                    state = UiState.Error("加载失败：${throwable.message ?: "未知错误"}")
+                }
+            }
+        }
+    }
+
+    private fun recognize(paths: List<String>, force: Boolean = false) {
+        if (paths.isEmpty()) {
+            state = UiState.Error("未收到照片")
+            return
+        }
+        val app = application as TicketOcrApp
+        lifecycleScope.launch {
+            runCatching {
+                RecognizeCoordinator.runRecognize(
+                    context = this@ResultActivity,
+                    app = app,
+                    paths = paths,
+                    force = force,
+                ) { progress, stage ->
+                    state = UiState.Loading(progress, stage)
+                }
+            }.onSuccess { record ->
+                withContext(Dispatchers.Main) {
+                    val newMatrix = MatrixSupport.build(record)
+                    // 刷新后提取数据有变动即视为已编辑，右上角显示保存按钮。
+                    pendingOldMatrix?.let { old -> dirty = dirty || !MatrixSupport.matrixEquals(old, newMatrix) }
+                    pendingOldMatrix = null
+                    state = UiState.Success(record, newMatrix)
+                }
+            }.onFailure { throwable ->
+                OcrDebugLog.flush(this@ResultActivity)
+                withContext(Dispatchers.Main) {
+                    state = UiState.Error("识别失败：${throwable.message ?: "未知错误"}")
+                }
+            }
+        }
+    }
+
+    /** 点击刷新：用当前照片重新走一遍识别并智能整理，复用识别中动画。 */
+    private fun refreshRecognize() {
+        val current = state as? UiState.Success ?: return
+        val paths = current.record.imagePaths
+        if (paths.isEmpty()) {
+            finish()
+            return
+        }
+        pendingOldMatrix = matrixState?.value ?: current.matrix
+        recognize(paths, force = true)
+    }
+
+    /** 删除某张票据照片及其所属明细数据。 */
+    private fun deleteImage(index: Int) {
+        val current = state as? UiState.Success ?: return
+        val currentMatrix = matrixState?.value ?: current.matrix
+        val newRecord = MatrixSupport.deleteImage(current.record, currentMatrix, index)
+        if (newRecord == null) {
+            runCatching { (application as TicketOcrApp).repository.delete(current.record.id) }
+            finish()
+            return
+        }
+        runCatching { (application as TicketOcrApp).repository.update(newRecord) }
+        dirty = true
+        state = UiState.Success(newRecord, MatrixSupport.build(newRecord))
+    }
+
+    /** 保存编辑后的矩阵并落盘；清除未保存标记。 */
+    private fun saveEdits(record: TicketRecord, matrix: List<List<MutableList<String>>>) {
+        val edited = MatrixSupport.applyMatrix(record, matrix)
+        CorrectionLog.reportEdits(this, record, edited)
+        runCatching { (application as TicketOcrApp).repository.update(edited) }
+        dirty = false
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 保存表格分表编辑并落盘；清除未保存标记。 */
+    private fun saveTableEdits(record: TicketRecord, drafts: List<TableDraft>) {
+        val edited = applyTableDrafts(record, drafts)
+        CorrectionLog.reportEdits(this, record, edited)
+        runCatching { (application as TicketOcrApp).repository.update(edited) }
+        dirty = false
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 删除指定表格照片及其所属分表；删完无剩余分图时关闭详情页。 */
+    private fun removeTableImage(index: Int, drafts: List<TableDraft>) {
+        val current = state as? UiState.Success ?: return
+        val newRecord = deleteTableImage(current.record, drafts, index)
+        if (newRecord == null) {
+            runCatching { (application as TicketOcrApp).repository.delete(current.record.id) }
+            finish()
+            return
+        }
+        runCatching { (application as TicketOcrApp).repository.update(newRecord) }
+        dirty = true
+        state = UiState.Success(newRecord, emptyList())
+    }
+
+    /** 表格模式：按内置 Word 模板导出 .docx，每图一表分节，走系统分享。 */
+    private fun exportTable(record: TicketRecord) {
+        CorrectionLog.reportEdits(this, record, record)
+        runCatching { (application as TicketOcrApp).repository.update(record) }
+        dirty = false
+        when (val result = DocxExporter(this).export(record)) {
+            is DocxExporter.Result.Success -> {
+                val intent = DocxExporter(this).shareIntent(result.file)
+                startActivity(Intent.createChooser(intent, "选择打开方式"))
+                Toast.makeText(this, "已生成 Word 文档，请选择应用打开", Toast.LENGTH_LONG).show()
+            }
+            is DocxExporter.Result.Failure ->
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 导入库存：把当前明细写入本地库存库（比价 / 预警等功能的元数据来源）。 */
+    private fun importInventory(record: TicketRecord, matrix: List<List<MutableList<String>>>) {
+        val edited = MatrixSupport.applyMatrix(record, matrix)
+        // 先检查企业字典：有未收录的供货商 / 厂家就先让用户确认，避免静默写入半套字典。
+        val companies = InventoryImporter.pendingCompanies(this, edited, matrix)
+        if (companies.isEmpty()) {
+            runImport(PendingImport(edited, matrix, emptyList()), emptyMap())
+        } else {
+            pendingImport = PendingImport(edited, matrix, companies)
+        }
+    }
+
+    private fun runImport(
+        pending: PendingImport,
+        decisions: Map<String, InventoryImporter.CompanyDecision>,
+    ) {
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (pending.companies.isNotEmpty()) {
+                        InventoryImporter.applyDecisions(this@ResultActivity, pending.companies, decisions)
+                    }
+                    val result = InventoryImporter.import(this@ResultActivity, pending.record, pending.matrix)
+                    if (result.success) {
+                        runCatching { (application as TicketOcrApp).repository.update(pending.record) }
+                    }
+                    result
+                }.getOrElse { e ->
+                    InventoryImporter.Outcome(
+                        success = false,
+                        added = 0,
+                        updated = 0,
+                        skipped = 0,
+                        message = "导入失败：${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+            }
+            importOutcome = outcome
+        }
+    }
+
+    private fun export(record: TicketRecord, matrix: List<List<MutableList<String>>>) {
+        // 先把编辑后的矩阵回写记录，再导出 txt 并落盘保存编辑结果。
+        val edited = MatrixSupport.applyMatrix(record, matrix)
+        CorrectionLog.reportEdits(this, record, edited)
+        runCatching { (application as TicketOcrApp).repository.update(edited) }
+        dirty = false
+        when (val result = TicketTxtExporter(this).export(edited)) {
+            is TicketTxtExporter.Result.Success ->
+                Toast.makeText(this, "已导出：${result.file.absolutePath}", Toast.LENGTH_LONG).show()
+            is TicketTxtExporter.Result.Failure ->
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onBackPressed() {
+        super.onBackPressed()
+        AnimUtil.exitBack(this)
+    }
+}

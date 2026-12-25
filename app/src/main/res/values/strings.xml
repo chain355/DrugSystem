@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">青柴药库</string>
+    <string name="shortcut_ticket">扫图片</string>
+    <string name="shortcut_barcode">扫追溯码</string>
+    <string name="action_done">完成</string>
+    <string name="action_export">导出为 TXT</string>
+    <string name="action_back">返回</string>
+    <string name="history">历史记录</string>
+    <string name="gallery">已拍照片</string>
+    <string name="result">识别结果</string>
+    <string name="delete">删除</string>
+    <string name="no_photo">暂无照片</string>
+    <string name="action_refresh">重新识别</string>
+    <string name="action_select">选择</string>
+    <string name="action_delete_selected">删除所选照片</string>
+    <string name="action_add_photo">添加照片</string>
+    <string name="import_scan">导入追溯码</string>
+</resources>

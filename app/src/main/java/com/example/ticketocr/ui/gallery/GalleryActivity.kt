@@ -1,0 +1,356 @@
+package com.example.ticketocr.ui.gallery
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import coil.compose.AsyncImage
+import com.example.ticketocr.R
+import com.example.ticketocr.TicketOcrApp
+import com.example.ticketocr.data.ScanMode
+import com.example.ticketocr.scan.ScanRecognizer
+import com.example.ticketocr.ui.components.AppTopBar
+import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.SecondaryCapsuleButton
+import com.example.ticketocr.ui.inventory.SellInventorySheet
+import com.example.ticketocr.ui.result.RecognizeCoordinator
+import com.example.ticketocr.ui.result.RecognizeLoadingPanel
+import com.example.ticketocr.ui.result.ResultActivity
+import com.example.ticketocr.ui.scan.ScanResultActivity
+import com.example.ticketocr.ui.theme.AppTheme
+import com.example.ticketocr.ui.viewer.ImageViewerActivity
+import com.example.ticketocr.util.AnimUtil
+import com.example.ticketocr.util.OcrDebugLog
+import com.itos.coui.theme.CouiTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class GalleryActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_PATHS = "extra_paths"
+        const val EXTRA_MODE = "extra_mode"
+    }
+
+    private val paths = mutableStateListOf<String>()
+    private lateinit var mode: ScanMode
+
+    /** 本次系统相机拍照的目标文件；回调成功后写入 paths。 */
+    private var pendingCapture: File? = null
+
+    /** 页内识别加载态：加载弹窗直接叠在预览页上，不再跳转独立加载页。 */
+    private var recognizing by mutableStateOf(false)
+    private var recognizeProgress by mutableStateOf(0)
+    private var stage by mutableStateOf("")
+
+    /** 扫追溯码：识别一开始就同时拉起销库存面板，识别在后台跑，不干等。 */
+    private var showSellSheet by mutableStateOf(false)
+
+    /** 识别已完成、但销库存面板还开着：等用户关掉面板再进结果页，别把人从面板里拽走。 */
+    private var pendingSessionId by mutableStateOf<String?>(null)
+
+    /** 相册多选追加补图。 */
+    private val pickLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        uris.forEach { uri -> copyUriToCache(uri)?.let { paths.add(it.absolutePath) } }
+    }
+
+    /** 调起 ColorOS 系统相机拍照；返回后把照片并入预览列表。 */
+    private val takePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCapture
+        if (success && file != null && file.exists() && file.length() > 0) {
+            paths.add(file.absolutePath)
+        }
+        pendingCapture = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        mode = intent.getSerializableExtra(EXTRA_MODE) as? ScanMode ?: ScanMode.TICKET
+        paths.addAll(intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty())
+
+        setContent {
+            AppTheme {
+                val context = LocalContext.current
+                Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .background(CouiTheme.colorScheme.background)
+                ) {
+                    AppTopBar(
+                        title = modeTitle(),
+                        onBack = { finish() },
+                    )
+
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(2),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalItemSpacing = 12.dp,
+                    ) {
+                        itemsIndexed(paths) { index, path ->
+                            GalleryItem(
+                                path = path,
+                                onOpen = {
+                                    ImageViewerActivity.launch(context, paths, index)
+                                },
+                                onDelete = { paths.removeAt(index) },
+                            )
+                        }
+                    }
+
+                    // 底部两行：第一行“再拍一张 / 添加图片”等宽；第二行“开始识别”整宽。
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            SecondaryCapsuleButton(
+                                text = "再拍一张",
+                                onClick = { launchCamera() },
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecondaryCapsuleButton(
+                                text = "添加图片",
+                                onClick = {
+                                    pickLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        PrimaryCapsuleButton(
+                            text = "开始识别（${paths.size}）",
+                            enabled = paths.isNotEmpty() && !recognizing,
+                            onClick = { startRecognize() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                if (recognizing) {
+                    RecognizeLoadingPanel(progress = recognizeProgress, stage = stage)
+                }
+
+                // 销库存面板放在加载弹窗之后组合，窗口层级在上面；追溯码专属。
+                if (mode == ScanMode.BARCODE) {
+                    SellInventorySheet(
+                        visible = showSellSheet,
+                        onDismiss = {
+                            showSellSheet = false
+                            pendingSessionId?.let { id ->
+                                pendingSessionId = null
+                                openScanResult(id)
+                            }
+                        },
+                    )
+                }
+                }
+            }
+        }
+    }
+
+    private fun openScanResult(sessionId: String) {
+        startActivity(
+            Intent(this, ScanResultActivity::class.java)
+                .putExtra(ScanResultActivity.EXTRA_SESSION_ID, sessionId)
+        )
+        AnimUtil.enterForward(this)
+        finish()
+    }
+
+    private fun modeTitle(): String = when (mode) {
+        ScanMode.TICKET -> getString(R.string.shortcut_ticket)
+        ScanMode.TABLE -> "扫表格"
+        ScanMode.BARCODE -> getString(R.string.shortcut_barcode)
+    }
+
+    private fun launchCamera() {
+        val file = File(cacheDir, "capture_${System.currentTimeMillis()}.jpg")
+        pendingCapture = file
+        val uri: Uri = runCatching {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        }.getOrElse {
+            pendingCapture = null
+            Toast.makeText(this, "无法启动系统相机", Toast.LENGTH_SHORT).show()
+            return
+        }
+        takePictureLauncher.launch(uri)
+    }
+
+    /** 页内识别：加载弹窗叠在预览页上，成功后带记录 id 直入结果页，不再经过独立加载屏。 */
+    private fun startRecognize() {
+        if (paths.isEmpty()) {
+            Toast.makeText(this, "请先拍摄或选择照片", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val app = application as TicketOcrApp
+        recognizing = true
+        recognizeProgress = 0
+        stage = ""
+        // 扫追溯码：点下“开始识别”的同一刻就把销库存面板拉起，识别在后台并行跑。
+        if (mode == ScanMode.BARCODE) showSellSheet = true
+        lifecycleScope.launch {
+            val result = runCatching {
+                when (mode) {
+                    ScanMode.BARCODE -> {
+                        val session = ScanRecognizer.recognize(app, paths) { p, s ->
+                            recognizeProgress = p
+                            stage = s
+                        }
+                        withContext(Dispatchers.Main) {
+                            recognizing = false
+                            if (showSellSheet) {
+                                // 面板还开着：先记下结果，等面板关闭再进结果页。
+                                pendingSessionId = session.id
+                            } else {
+                                openScanResult(session.id)
+                            }
+                        }
+                    }
+                    ScanMode.TICKET, ScanMode.TABLE -> {
+                        val record = RecognizeCoordinator.runRecognize(
+                            context = this@GalleryActivity,
+                            app = app,
+                            paths = paths,
+                            force = false,
+                        ) { p, s ->
+                            recognizeProgress = p
+                            stage = s
+                        }
+                        withContext(Dispatchers.Main) {
+                            startActivity(
+                                Intent(this@GalleryActivity, ResultActivity::class.java)
+                                    .putExtra(ResultActivity.EXTRA_RECORD_ID, record.id)
+                            )
+                            AnimUtil.enterForward(this@GalleryActivity)
+                            finish()
+                        }
+                    }
+                }
+            }
+            result.onFailure { throwable ->
+                OcrDebugLog.flush(this@GalleryActivity)
+                withContext(Dispatchers.Main) {
+                    recognizing = false
+                    pendingSessionId = null
+                    Toast.makeText(
+                        this@GalleryActivity,
+                        "识别失败：${throwable.message ?: "未知错误"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    /** 把补充选择的相册图片复制到缓存目录，返回本地文件。 */
+    private fun copyUriToCache(uri: Uri): File? = runCatching {
+        val out = File(cacheDir, "import_${System.currentTimeMillis()}_${paths.size}.jpg")
+        contentResolver.openInputStream(uri)?.use { input ->
+            out.outputStream().use { output -> input.copyTo(output) }
+        }
+        out.takeIf { it.exists() && it.length() > 0 }
+    }.getOrNull()
+
+    override fun onBackPressed() {
+        finish()
+    }
+
+    @Composable
+    private fun GalleryItem(path: String, onOpen: () -> Unit, onDelete: () -> Unit) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(onClick = onOpen),
+        ) {
+            AsyncImage(
+                model = path,
+                contentDescription = "票据照片",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp + 36.dp * (path.length % 3)),
+                contentScale = ContentScale.Crop,
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_trash),
+                    contentDescription = getString(R.string.delete),
+                    tint = Color(0xFFE5484D),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}

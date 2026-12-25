@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mode_ticket"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_ticket"
+        android:shortcutLongLabel="@string/shortcut_ticket"
+        android:icon="@drawable/ic_shortcut_ticket">
+        <intent
+            android:targetPackage="com.example.ticketocr"
+            android:targetClass="com.example.ticketocr.ui.camera.MainActivity"
+            android:action="android.intent.action.MAIN"
+            android:category="android.intent.category.LAUNCHER">
+            <extra android:name="extra_mode" android:value="ticket" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mode_barcode"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_barcode"
+        android:shortcutLongLabel="@string/shortcut_barcode"
+        android:icon="@drawable/ic_shortcut_barcode">
+        <intent
+            android:targetPackage="com.example.ticketocr"
+            android:targetClass="com.example.ticketocr.ui.camera.MainActivity"
+            android:action="android.intent.action.MAIN"
+            android:category="android.intent.category.LAUNCHER">
+            <extra android:name="extra_mode" android:value="barcode" />
+        </intent>
+    </shortcut>
+</shortcuts>
