@@ -48,41 +48,53 @@ fun AppTopBar(
     titleStartPadding: Dp = 0.dp,
     dark: Boolean = CouiTheme.isDark,
     actions: @Composable () -> Unit = {},
+    useScaffoldBackdrop: Boolean = false,
 ) {
     val contentColor = if (dark) Color.White else CouiTheme.colorScheme.onSurface
-    val backdrop = rememberAppBackdrop()
-
-    TopAppBar(
-        modifier = modifier,
-        backdrop = backdrop,
-        dark = dark,
-        colors = CouiTopAppBarDefaults.colors(dark = dark),
-        title = {
-            Text(
-                text = title,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 18.sp,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = titleStartPadding),
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                TopAppBarButton(onClick = onBack) {
-                    Icon(
-                        imageVector = CouiIcons.Filled.Back,
-                        contentDescription = "返回",
-                        tint = contentColor,
-                    )
-                }
+    val colors = CouiTopAppBarDefaults.colors(dark = dark)
+    val titleContent: @Composable () -> Unit = {
+        Text(
+            text = title,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = titleStartPadding),
+        )
+    }
+    val navigation: @Composable () -> Unit = {
+        if (onBack != null) {
+            TopAppBarButton(onClick = onBack) {
+                Icon(
+                    imageVector = CouiIcons.Filled.Back,
+                    contentDescription = "返回",
+                    tint = contentColor,
+                )
             }
-        },
-        actions = {
-            actions()
-        },
-    )
+        }
+    }
+    if (useScaffoldBackdrop) {
+        // 不传 backdrop，由 COUI TopAppBar 读取外层 Scaffold 提供的正文源，启用原生渐变模糊。
+        TopAppBar(
+            modifier = modifier,
+            dark = dark,
+            colors = colors,
+            title = titleContent,
+            navigationIcon = navigation,
+            actions = { actions() },
+        )
+    } else {
+        TopAppBar(
+            modifier = modifier,
+            backdrop = rememberAppBackdrop(),
+            dark = dark,
+            colors = colors,
+            title = titleContent,
+            navigationIcon = navigation,
+            actions = { actions() },
+        )
+    }
 }
 
 /**

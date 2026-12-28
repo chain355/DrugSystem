@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,9 +99,10 @@ fun LibraryEntryCard(
                     )
                 }
             }
-            // 次数标签与编辑钮整体与标题首行中线对齐。
+            // 次数标签与编辑钮整体与标题首行中线对齐；只给最小高度，不固定高度，
+            // 系统字体放大后标签文本不会被裁掉下半部分。
             Row(
-                Modifier.height(24.dp),
+                Modifier.heightIn(min = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -354,28 +356,43 @@ private fun richText(raw: String, forceRed: Boolean): AnnotatedString = buildAnn
     flush()
 }
 
-/** 拼接条目全文，供复制使用；摘要/重复段落与正文相同时只保留带标签的正文一次。 */
+/** 拼接条目全文，供复制使用；摘要/亮点段落与正文重复时只保留正文一次。 */
 private fun fullText(entry: LibraryEntry): String = buildList {
     add(entry.title)
     if (entry.categoryLabel.isNotBlank()) add(entry.categoryLabel)
 
-    val seen = mutableSetOf<String>()
     val bodySections = entry.sections.mapNotNull { section ->
         val text = cleanMarkdown(LibraryText.stripMarkup(section.text))
         if (text.isBlank()) null else section to text
     }
-    // 摘要（中药功效 / 方剂功用 / 穴位定位）通常已是一段正文，重复时不再单独复制。
+    val bodyParagraphKeys = bodySections
+        .flatMap { (_, text) -> text.lineSequence().map { LibraryText.dedupeKey(it) } }
+        .filter { it.isNotEmpty() }
+        .toSet()
+    // 摘要（中药功效 / 方剂功用 / 穴位定位）往往只是正文某段的一部分（例如穴位定位段
+    // 先是一句摘要、随后还有「简便定位法」），按段落/包含关系判断重复，不能只比整段。
     val summary = cleanMarkdown(LibraryText.stripMarkup(entry.summary))
-    if (summary.isNotBlank()) {
-        val key = LibraryText.dedupeKey(summary)
-        if (bodySections.none { LibraryText.dedupeKey(it.second) == key }) {
-            add(summary)
-            seen += key
-        }
+    val summaryKey = LibraryText.dedupeKey(summary)
+    if (summary.isNotBlank() &&
+        summaryKey !in bodyParagraphKeys &&
+        bodySections.none { (_, text) -> LibraryText.dedupeKey(text).contains(summaryKey) }
+    ) {
+        add(summary)
     }
+    // 正文逐段去重：同一段文字在多个章节 / 摘要中只保留首次出现（带标签的正文优先）。
+    val seen = mutableSetOf<String>()
     bodySections.forEach { (section, text) ->
-        if (seen.add(LibraryText.dedupeKey(text))) {
-            add(if (section.label.isNotBlank()) "【${section.label}】$text" else text)
+        val paragraphs = text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .filter { line ->
+                val key = LibraryText.dedupeKey(line)
+                key.isNotEmpty() && seen.add(key)
+            }
+            .toList()
+        if (paragraphs.isNotEmpty()) {
+            val joined = paragraphs.joinToString("\n")
+            add(if (section.label.isNotBlank()) "【${section.label}】$joined" else joined)
         }
     }
 }.joinToString("\n")

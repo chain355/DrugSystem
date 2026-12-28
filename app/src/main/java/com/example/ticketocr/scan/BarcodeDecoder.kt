@@ -81,17 +81,21 @@ object BarcodeDecoder {
     fun decode(bitmap: Bitmap): List<String> = decodeBitmapMultiOrientation(bitmap)
 
     /**
-     * 局部补解专用：只做整图正向 + 倒置各一次解码，不走降采样 / 分块 / 条带兜底。
-     * 用于已按标签裁好、放大过的条码区域——码在区域里占比大，整图一次就能出。
+     * 局部补解专用：按 0°/180°/90°/270° 各做一次整图解码，不走降采样 / 分块 / 条带兜底。
+     * 用于已按标签裁好、放大过的条码区域——码在区域里占比大，整图一次就能出；
+     * 药盒侧放时条码也会横躺 90°/270°，必须把四个朝向都过一遍，出码后提前结束省时间。
      */
     @Synchronized
     fun decodeFast(bitmap: Bitmap): List<String> {
         val all = LinkedHashSet<String>()
-        all += decodeBitmapOnce(bitmap)
-        if (all.isEmpty()) {
-            val r = OcrImageUtil.rotate(bitmap, 180)
-            all += decodeBitmapOnce(r)
-            r.recycle()
+        for (deg in intArrayOf(0, 180, 90, 270)) {
+            val bmp = if (deg == 0) bitmap else OcrImageUtil.rotate(bitmap, deg)
+            try {
+                all += decodeBitmapOnce(bmp)
+            } finally {
+                if (bmp !== bitmap) bmp.recycle()
+            }
+            if (all.isNotEmpty()) break
         }
         return all.map { it.trim() }.filter { it.isNotEmpty() }.toList()
     }

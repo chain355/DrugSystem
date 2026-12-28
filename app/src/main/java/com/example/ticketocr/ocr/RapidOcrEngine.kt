@@ -276,7 +276,7 @@ internal class RapidOnnxPipeline(private val context: Context) {
                         "标签区放大补识别 #$zoomed (${win[0]},${win[1]},${win[2]},${win[3]}) " +
                             "${crop.width}x${crop.height}→${up.width}x${up.height}",
                     )
-                    pages += recognizeTraceBitmap(up, null)
+                    pages += recognizeTraceBitmap(up, null, boxThresh = 0.35f)
                     if (up !== crop) up.recycle()
                 } finally {
                     crop.recycle()
@@ -299,7 +299,7 @@ internal class RapidOnnxPipeline(private val context: Context) {
                         )
                         // 补识别结果一律并入，不再整页替换：整图那轮读到的标签 / 半段数字
                         // 往往正是拼出完整 20 位码所缺的部分。
-                        pages += recognizeTraceBitmap(up, null)
+                        pages += recognizeTraceBitmap(up, null, boxThresh = 0.35f)
                         if (up !== band) up.recycle()
                     } finally {
                         band.recycle()
@@ -356,19 +356,37 @@ internal class RapidOnnxPipeline(private val context: Context) {
     /** 页面里「药品追溯码 / 药品标识码 / 序列号」标签的矩形（base 坐标系）。 */
     private fun traceAnchors(page: OcrPage): List<TraceAnchor> {
         val out = mutableListOf<TraceAnchor>()
-        page.lines.forEach { line ->
-            if (!TRACE_ANCHOR_REGEX.containsMatchIn(line.text)) return@forEach
-            val rect = lineRect(line) ?: return@forEach
-            // 同一个标签在多轮里会重复出现，按中心点粗略去重。
+        fun add(rect: IntArray, rawText: String) {
+            val text = rawText.trim()
+            if (!TRACE_ANCHOR_REGEX.containsMatchIn(text)) return
+            // 同一个标签在多轮里会重复出现，按中心点粗略去重；纯标签优先覆盖辅助锚点。
             val cx = (rect[0] + rect[2]) / 2
             val cy = (rect[1] + rect[3]) / 2
-            val dup = out.any {
+            // 纯标签：只写了「药品追溯码」、没带一长串数字。
+            val labelOnly = text.contains("追溯码") && !DIGIT_RUN_REGEX.containsMatchIn(text)
+            val index = out.indexOfFirst {
                 val r = it.rect
                 abs((r[0] + r[2]) / 2 - cx) < 120 && abs((r[1] + r[3]) / 2 - cy) < 90
             }
-            // 纯标签：只写了「药品追溯码」、没带一长串数字。
-            val labelOnly = line.text.contains("追溯码") && !DIGIT_RUN_REGEX.containsMatchIn(line.text)
-            if (!dup) out += TraceAnchor(rect, labelOnly)
+            if (index >= 0) {
+                if (labelOnly && !out[index].labelOnly) out[index] = TraceAnchor(rect, true)
+            } else {
+                out += TraceAnchor(rect, labelOnly)
+            }
+        }
+        page.lines.forEach { line ->
+            // mergeRows 会把同一水平行里不同盒子 / 不同字段的文本拼成一行；
+            // 顶部「药品追溯码」若和右侧批号拼在一起，用整行文本会把纯标签误判成带数字行。
+            // 优先按词元（原始检测框）判定标签，保证多盒照片的药盒数不会少算。
+            if (line.words.isNotEmpty()) {
+                line.words.forEach { w ->
+                    val r = intArrayOf(w.left, w.top, w.right, w.bottom)
+                    if (r[2] > r[0] && r[3] > r[1]) add(r, w.text)
+                }
+            } else {
+                val rect = lineRect(line) ?: return@forEach
+                add(rect, line.text)
+            }
         }
         return out
     }
@@ -398,10 +416,25 @@ internal class RapidOnnxPipeline(private val context: Context) {
     private fun traceZoomWindow(anchor: IntArray, width: Int, height: Int): IntArray? {
         val w = (anchor[2] - anchor[0]).coerceAtLeast(1)
         val h = (anchor[3] - anchor[1]).coerceAtLeast(1)
-        val left = (anchor[0] - w * 6).coerceIn(0, width - 1)
-        val top = (anchor[1] - h * 2).coerceIn(0, height - 1)
-        val right = (anchor[2] + w * 8).coerceIn(left + 1, width)
-        val bottom = (anchor[3] + h * 7).coerceIn(top + 1, height)
+        // 横排标签下方紧跟着条码与小号数字行；窗口过宽会把整屏都框进来，放大倍率被摊薄。
+        // 收紧左右留白（约 5 倍标签宽），纵向留出条码 + 数字行（约 6 倍标签高）。
+        // 侧放药盒的标签在 base 坐标里是竖高条：数行与标签并排，需要向两侧和上下对称留白。
+        val vertical = h > w * 1.25f
+        val left: Int
+        val top: Int
+        val right: Int
+        val bottom: Int
+        if (vertical) {
+            left = (anchor[0] - w * 4).coerceIn(0, width - 1)
+            right = (anchor[2] + w * 4).coerceIn(left + 1, width)
+            top = (anchor[1] - h * 3).coerceIn(0, height - 1)
+            bottom = (anchor[3] + h * 3).coerceIn(top + 1, height)
+        } else {
+            left = (anchor[0] - w * 2).coerceIn(0, width - 1)
+            top = (anchor[1] - (h * 1.5f).toInt()).coerceIn(0, height - 1)
+            right = (anchor[2] + w * 3).coerceIn(left + 1, width)
+            bottom = (anchor[3] + h * 5).coerceIn(top + 1, height)
+        }
         if (right - left < 160 || bottom - top < 60) return null
         return intArrayOf(left, top, right, bottom)
     }
@@ -410,12 +443,26 @@ internal class RapidOnnxPipeline(private val context: Context) {
     private fun recognizeTraceBitmap(
         src: Bitmap,
         onProgress: ((Int, String) -> Unit)?,
+        allowRotatePage: Boolean = true,
+        boxThresh: Float = 0.5f,
     ): OcrPage {
         onProgress?.invoke(15, "检测追溯码文字")
         val det = OcrImageUtil.scaleToMaxSide(src, TRACE_DETECT_SIDE) ?: src
         try {
-            val boxes = detector.detect(det)
+            val boxes = detector.detect(det, boxThresh)
             OcrDebugLog.d("trace", "检测图=${det.width}x${det.height} 检出框=${boxes.size}")
+            // 药盒侧放时检出框几乎全是竖高条，识别模型只能读横排文字，直接识别会大片为空。
+            // 整页旋转 90° 后所有竖排文字都变成横排（正放/倒放交给方向分类器），识别完再把坐标映射回原图。
+            if (allowRotatePage && dominantTall(boxes)) {
+                OcrDebugLog.d("trace", "检出框以竖高条为主，整页旋转 90° 重识别")
+                val rotated = OcrImageUtil.rotate(src, 90)
+                try {
+                    val page = recognizeTraceBitmap(rotated, null, allowRotatePage = false, boxThresh = boxThresh)
+                    return rotateTracePageBack(page, src.width, src.height)
+                } finally {
+                    if (rotated !== src) rotated.recycle()
+                }
+            }
             val sx = src.width.toFloat() / det.width
             val sy = src.height.toFloat() / det.height
             val items = mutableListOf<RowItem>()
@@ -426,7 +473,16 @@ internal class RapidOnnxPipeline(private val context: Context) {
                 val top = (box.top * sy).toInt().coerceIn(0, src.height - 1)
                 val right = (box.right * sx).toInt().coerceIn(left + 1, src.width)
                 val bottom = (box.bottom * sy).toInt().coerceIn(top + 1, src.height)
-                val crop = OcrImageUtil.crop(src, left, top, right, bottom) ?: return@forEachIndexed
+                // 检测框贴合文字时容易切掉数字边缘（尤其细数字行），识别前向外扩一点留白。
+                val padX = max(4, (right - left) / 20)
+                val padY = max(4, (bottom - top) / 6)
+                val crop = OcrImageUtil.crop(
+                    src,
+                    (left - padX).coerceAtLeast(0),
+                    (top - padY).coerceAtLeast(0),
+                    (right + padX).coerceAtMost(src.width),
+                    (bottom + padY).coerceAtMost(src.height),
+                ) ?: return@forEachIndexed
                 try {
                     var text = ""
                     var conf = 0f
@@ -440,6 +496,22 @@ internal class RapidOnnxPipeline(private val context: Context) {
                         text = res.first.trim()
                         conf = res.second
                         angle = if (rotated) 180 else 0
+                        // 方向分类器对长数字行可能给出不足 0.9 的置信度而判成 0°，
+                        // 此时识别结果为空或置信度偏低；把另一个朝向也识别一次，取更可信的一侧。
+                        if (text.isEmpty() || conf < 0.6f) {
+                            val alt = if (rotated) crop else OcrImageUtil.rotate180(crop)
+                            try {
+                                val altRes = recognizer.recognizeWide(alt, TRACE_REC_WIDTH)
+                                val altText = altRes.first.trim()
+                                if (altText.isNotEmpty() && (text.isEmpty() || altRes.second > conf)) {
+                                    text = altText
+                                    conf = altRes.second
+                                    angle = if (rotated) 0 else 180
+                                }
+                            } finally {
+                                if (alt !== crop) alt.recycle()
+                            }
+                        }
                     } finally {
                         if (rotated) work.recycle()
                     }
@@ -461,6 +533,38 @@ internal class RapidOnnxPipeline(private val context: Context) {
         } finally {
             if (det !== src) det.recycle()
         }
+    }
+
+    /**
+     * 把整页顺时针旋转 90° 后的识别坐标映射回原图。
+     * 旋转后点 (x', y') 对应原图 (x = y', y = srcHeight - 1 - x')；
+     * 文本已按旋转后的方向识别，保持原样即可。
+     */
+    private fun rotateTracePageBack(page: OcrPage, srcWidth: Int, srcHeight: Int): OcrPage {
+        fun mapX(x: Float, y: Float): Float = y
+        fun mapY(x: Float, y: Float): Float = (srcHeight - 1) - x
+        val lines = page.lines.map { line ->
+            val box = line.box?.map { p ->
+                if (p.size >= 2) floatArrayOf(mapX(p[0], p[1]), mapY(p[0], p[1])) else p
+            }
+            val words = line.words.map { w ->
+                // 旋转前框 (left,top,right,bottom) → 原图框 (top, H-1-right, bottom, H-1-left)
+                WordBox(
+                    text = w.text,
+                    left = w.top,
+                    top = srcHeight - 1 - w.right,
+                    right = w.bottom,
+                    bottom = srcHeight - 1 - w.left,
+                )
+            }
+            OcrLine(text = line.text, box = box, words = words)
+        }
+        return OcrPage(
+            lines = lines,
+            rawText = lines.joinToString("\n") { it.text },
+            fields = page.fields,
+            rows = page.rows,
+        )
     }
 
     private fun contains20Digits(page: OcrPage): Boolean =

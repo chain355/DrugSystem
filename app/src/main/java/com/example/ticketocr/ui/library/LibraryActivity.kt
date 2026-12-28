@@ -73,6 +73,7 @@ import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu as CouiMenu
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
@@ -468,17 +469,23 @@ private fun DetailOverlay(
         modifier = Modifier.fillMaxSize(),
     ) {
         lastDetail?.let { entry ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .background(colors.background)
-                    .statusBarsPadding(),
-            ) {
-                // COUI 原生顶栏：返回键 + 渐变模糊；标题跟随当前资料卡。
-                AppTopBar(title = entry.title, onBack = onBack)
+            // 用 COUI Scaffold 给顶栏提供正文采样源：顶栏透出并模糊下方滚动内容，
+            // 顶栏不传空采样源，改为读取 Scaffold 的本地正文源，走 COUI 原生渐变模糊。
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = colors.background,
+                topBar = {
+                    AppTopBar(title = entry.title, onBack = onBack, useScaffoldBackdrop = true)
+                },
+            ) { padding ->
                 LazyColumn(
-                    Modifier.fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
+                    Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 16.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        end = 16.dp,
+                        bottom = padding.calculateBottomPadding() + 24.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item { LibraryEntryCard(entry = entry, onViewed = { onBack() }, onOpenSub = onOpenSub, onEdit = { onEdit(entry) }) }

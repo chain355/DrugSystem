@@ -42,7 +42,7 @@ internal class Detector(
         session = env.createSession(bytes, options)
     }
 
-    fun detect(bitmap: Bitmap): List<DetBox> {
+    fun detect(bitmap: Bitmap, boxThresh: Float = BOX_THRESH): List<DetBox> {
         val srcW = bitmap.width
         val srcH = bitmap.height
 
@@ -99,7 +99,7 @@ internal class Detector(
                 if (min(r - l, b - t) < MIN_SIZE) continue
 
                 val score = boxScore(pred, l, t, r, b, outW, outH)
-                if (score < BOX_THRESH) continue
+                if (score < boxThresh) continue
 
                 val (el, et, er, eb) = unclip(l, t, r, b, UNCLIP_RATIO)
 

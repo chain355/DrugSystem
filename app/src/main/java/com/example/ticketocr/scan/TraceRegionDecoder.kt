@@ -46,22 +46,26 @@ object TraceRegionDecoder {
         try {
             anchors.take(MAX_REGIONS).forEachIndexed { index, a ->
                 if (out.size + knownCount >= anchors.size) return@forEachIndexed
-                val win = window(a, base.width, base.height) ?: return@forEachIndexed
-                val crop = OcrImageUtil.crop(base, win[0], win[1], win[2], win[3]) ?: return@forEachIndexed
-                try {
-                    val up = OcrImageUtil.scaleBy(crop, SCALE, MAX_SIDE)
-                    // 局部区域只做整图一次解码（含倒置）：码在裁切放大后占比很大，够用且快。
-                    val hits = runCatching { BarcodeDecoder.decodeFast(up) }.getOrDefault(emptyList())
-                    OcrDebugLog.d(
-                        "barcode",
-                        "区域补解 #$index (${win[0]},${win[1]},${win[2]},${win[3]}) " +
-                            "${crop.width}x${crop.height}→${up.width}x${up.height} hits=${hits.size} " +
-                            hits.joinToString(","),
-                    )
-                    out += hits
-                    if (up !== crop) up.recycle()
-                } finally {
-                    crop.recycle()
+                // 先试宽窗口；失败再按标签朝向试窄条窗口，避免窗口太大被降倍放大后
+                // 条空宽度不足而被 ZXing 漏掉（侧放药盒的条码在标签左右两侧之一）。
+                val candidates = windows(a, base.width, base.height)
+                for ((attempt, win) in candidates.withIndex()) {
+                    val crop = OcrImageUtil.crop(base, win[0], win[1], win[2], win[3]) ?: continue
+                    try {
+                        val up = OcrImageUtil.scaleBy(crop, SCALE, MAX_SIDE)
+                        val hits = runCatching { BarcodeDecoder.decodeFast(up) }.getOrDefault(emptyList())
+                        OcrDebugLog.d(
+                            "barcode",
+                            "区域补解 #$index.$attempt (${win[0]},${win[1]},${win[2]},${win[3]}) " +
+                                "${crop.width}x${crop.height}→${up.width}x${up.height} hits=${hits.size} " +
+                                hits.joinToString(","),
+                        )
+                        out += hits
+                        if (up !== crop) up.recycle()
+                        if (hits.isNotEmpty()) break
+                    } finally {
+                        crop.recycle()
+                    }
                 }
             }
         } finally {
@@ -73,18 +77,31 @@ object TraceRegionDecoder {
     private fun anchors(page: OcrPage?): List<IntArray> {
         val labeled = mutableListOf<IntArray>()
         val other = mutableListOf<IntArray>()
-        page?.lines?.forEach { line ->
-            if (!ANCHOR_REGEX.containsMatchIn(line.text)) return@forEach
-            val rect = rect(line.box) ?: return@forEach
+        fun add(rect: IntArray, rawText: String) {
+            val text = rawText.trim()
+            if (!ANCHOR_REGEX.containsMatchIn(text)) return
             val cx = (rect[0] + rect[2]) / 2
             val cy = (rect[1] + rect[3]) / 2
             val dup = (labeled + other).any {
                 abs((it[0] + it[2]) / 2 - cx) < 140 && abs((it[1] + it[3]) / 2 - cy) < 110
             }
-            if (dup) return@forEach
+            if (dup) return
             // 「药品追溯码」纯标签才代表一个药盒；「标识码 / 序列号」只是辅助锚点。
-            if (line.text.contains("追溯码") && !DIGIT_RUN.containsMatchIn(line.text)) labeled += rect
+            if (text.contains("追溯码") && !DIGIT_RUN.containsMatchIn(text)) labeled += rect
             else other += rect
+        }
+        page?.lines?.forEach { line ->
+            // 与 RapidOcrEngine.traceAnchors 一致：优先用逐词元检测框，避免 mergeRows
+            // 把标签与相邻批号拼成一行后误判成带数字行而不计药盒。
+            if (line.words.isNotEmpty()) {
+                line.words.forEach { w ->
+                    val r = intArrayOf(w.left, w.top, w.right, w.bottom)
+                    if (r[2] > r[0] && r[3] > r[1]) add(r, w.text)
+                }
+            } else {
+                val r = rect(line.box) ?: return@forEach
+                add(r, line.text)
+            }
         }
         // 有纯标签按纯标签锚定；一个都没有才退回辅助锚点。
         // 补识别页的局部坐标行可能含「标识码 / 序列号」，不能让它们污染 base 坐标锚点。
@@ -108,15 +125,27 @@ object TraceRegionDecoder {
         return intArrayOf(l, t, r, b)
     }
 
-    /** 标签右侧 / 下方留余量，把数字行和条码一起框进来。 */
-    private fun window(a: IntArray, width: Int, height: Int): IntArray? {
+    /** 标签右侧 / 下方留余量，把数字行和条码一起框进来；再补充按朝向收窄的候选窗口。 */
+    private fun windows(a: IntArray, width: Int, height: Int): List<IntArray> {
         val w = (a[2] - a[0]).coerceAtLeast(1)
         val h = (a[3] - a[1]).coerceAtLeast(1)
-        val left = (a[0] - w * 5).coerceIn(0, width - 1)
-        val top = (a[1] - h * 2).coerceIn(0, height - 1)
-        val right = (a[2] + w * 9).coerceIn(left + 1, width)
-        val bottom = (a[3] + h * 8).coerceIn(top + 1, height)
-        if (right - left < 200 || bottom - top < 80) return null
-        return intArrayOf(left, top, right, bottom)
+        val out = ArrayList<IntArray>(3)
+        fun add(left: Int, top: Int, right: Int, bottom: Int) {
+            val l = left.coerceIn(0, width - 1)
+            val t = top.coerceIn(0, height - 1)
+            val r = right.coerceIn(l + 1, width)
+            val b = bottom.coerceIn(t + 1, height)
+            if (r - l >= 120 && b - t >= 60) out += intArrayOf(l, t, r, b)
+        }
+        add(a[0] - w * 5, a[1] - h * 2, a[2] + w * 9, a[3] + h * 8)
+        if (h > w * 1.25f) {
+            // 侧放标签在 base 里是竖高条：条码与数字在标签左右某一边，试两条窄竖带。
+            add(a[0] - w * 3, a[1] - h * 3, a[0] + w / 2, a[3] + h * 3)
+            add(a[2] - w / 2, a[1] - h * 3, a[2] + w * 3, a[3] + h * 3)
+        } else {
+            // 横排标签：条码 + 数字行在标签下方，收紧上下高度提高有效放大倍率。
+            add(a[0] - w * 2, a[3] + h, a[2] + w * 3, a[3] + h * 4)
+        }
+        return out
     }
 }
