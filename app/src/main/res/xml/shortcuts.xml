@@ -28,4 +28,18 @@
             <extra android:name="extra_mode" android:value="barcode" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="sell_inventory"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_sell"
+        android:shortcutLongLabel="@string/shortcut_sell"
+        android:icon="@drawable/ic_shortcut_sell">
+        <intent
+            android:targetPackage="com.example.ticketocr"
+            android:targetClass="com.example.ticketocr.ui.camera.MainActivity"
+            android:action="android.intent.action.MAIN"
+            android:category="android.intent.category.LAUNCHER">
+            <extra android:name="extra_mode" android:value="sell" />
+        </intent>
+    </shortcut>
 </shortcuts>

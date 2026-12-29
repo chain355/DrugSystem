@@ -614,6 +614,12 @@ class MainActivity : ComponentActivity() {
     /** 桌面快捷方式直达：解析 extra_mode，有权限直接拉系统相机，否则先申请相机权限。 */
     private fun handleShortcutIntent(intent: Intent?) {
         val modeName = intent?.getStringExtra("extra_mode") ?: return
+        // 销库存快捷方式：不拉相机，直接回到首页并弹出销库存半屏面板。
+        if (modeName == "sell") {
+            requestHome = true
+            showSellSheet = true
+            return
+        }
         val mode = when (modeName) {
             "ticket" -> ScanMode.TICKET
             "table" -> ScanMode.TABLE

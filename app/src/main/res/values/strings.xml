@@ -3,6 +3,7 @@
     <string name="app_name">青柴药库</string>
     <string name="shortcut_ticket">扫图片</string>
     <string name="shortcut_barcode">扫追溯码</string>
+    <string name="shortcut_sell">销库存</string>
     <string name="action_done">完成</string>
     <string name="action_export">导出为 TXT</string>
     <string name="action_back">返回</string>
