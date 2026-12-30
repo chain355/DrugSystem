@@ -9,7 +9,7 @@ camerax = "1.5.3"
 coil = "2.7.0"
 onnxruntime = "1.19.2"
 zxing = "3.5.4"
-coui = "17.0.2"
+coui = "17.0.3"
 coreKtx = "1.19.1"
 
 [libraries]

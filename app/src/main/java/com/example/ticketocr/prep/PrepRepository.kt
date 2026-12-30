@@ -26,12 +26,16 @@ import java.util.Locale
 object PrepRepository {
 
     const val PENDING = "pending"
+
+    /** 近期缺货窗口：剩余库存总量持续低于预警值超过 7 天的，不再展示在「近期缺货」。 */
+    const val RECENT_LOW_MS = 7L * 24 * 60 * 60 * 1000
     const val PLANNED = "planned"
     const val DONE = "done"
     const val REMOVED = "removed"
 
     private const val FILE = "备货清单.json"
     private const val PRICE_FILE = "药品价格.json"
+    private const val LOW_SINCE_FILE = "近期缺货记录.json"
 
     data class Item(
         val name: String,
@@ -42,6 +46,8 @@ object PrepRepository {
         val unit: String = if (herb) "kg" else "盒",
         /** 悬浮球里长按拖动后的自定义排序，null 表示按默认规则（常用优先）排。 */
         val order: Int? = null,
+        /** 本轮连续低于预警值的起始时间；由库存状态推演，不写入备货清单。 */
+        val lowSince: Long? = null,
     )
 
     data class State(val items: List<Item>, val noNeed: Set<String>)
@@ -137,6 +143,92 @@ object PrepRepository {
             com.example.ticketocr.ocr.DrugDictionary.entries().map { normalize(it.name) }
         }.getOrDefault(emptyList())
         return (dict.filter { it !in keys } + items.filter { it.list == REMOVED }.map { normalize(it.name) }).toSet()
+    }
+
+    private fun lowSinceFile(context: Context): File = File(context.filesDir, LOW_SINCE_FILE)
+
+    private fun loadLowSince(context: Context): MutableMap<String, Long> = runCatching {
+        val f = lowSinceFile(context)
+        if (!f.exists()) return@runCatching mutableMapOf()
+        val root = JSONObject(f.readText(Charsets.UTF_8))
+        val result = mutableMapOf<String, Long>()
+        root.keys().forEach { key ->
+            val at = root.optLong(key, 0L)
+            if (at > 0L) result[key] = at
+        }
+        result
+    }.getOrDefault(mutableMapOf())
+
+    private fun saveLowSince(context: Context, map: Map<String, Long>) {
+        val root = JSONObject()
+        map.toSortedMap().forEach { (key, at) -> root.put(key, at) }
+        runCatching { lowSinceFile(context).writeText(root.toString(), Charsets.UTF_8) }
+    }
+
+    /**
+     * 从进货/销售流水倒推本轮持续低库存的起点：
+     * 当前总量低于预警值时，从当前总量反向回放流水，第一次回到预警值及以上的那笔流水时间就是跌破时间；
+     * 若流水不足以回到预警值以上（比如首次入库就低于预警值），用最早一笔有效流水时间；
+     * 没有任何流水时退回库存行最后更新时间。
+     */
+    private fun deriveLowSince(
+        context: Context,
+        key: String,
+        currentTotal: Double,
+        threshold: Double,
+        fallbackAt: Long,
+    ): Long {
+        val logs = InventoryRepository.logs(context)
+            .filter { !it.undone && normalize(it.name) == key }
+            .sortedByDescending { it.at }
+        var total = currentTotal
+        var earliest = Long.MAX_VALUE
+        logs.forEach { log ->
+            if (log.at > 0L) earliest = minOf(earliest, log.at)
+            val before = if (log.isIn) total - log.qty else total + log.qty
+            if (before >= threshold - 1e-9 && total < threshold - 1e-9) return log.at
+            total = before
+        }
+        if (earliest != Long.MAX_VALUE) return earliest
+        return fallbackAt
+    }
+
+    /**
+     * 刷新持续低库存起点。默认全量刷新；传入 [onlyKeys] 时只更新这些药名对应的记录，
+     * 供销售/撤销/导入/手工编辑后的即时同步使用。
+     */
+    @Synchronized
+    fun refreshLowSince(
+        context: Context,
+        onlyKeys: Set<String>? = null,
+        now: Long = System.currentTimeMillis(),
+    ): Map<String, Long> {
+        val rows = InventoryRepository.load(context)
+        val byName = rows.groupBy { normalize(it.name) }
+        val tracked = loadLowSince(context)
+        val before = tracked.toMap()
+        if (onlyKeys == null) {
+            tracked.keys.retainAll(byName.keys)
+        }
+        byName.forEach { (key, group) ->
+            if (onlyKeys != null && key !in onlyKeys) return@forEach
+            val total = group.sumOf { it.stock }
+            val threshold = thresholdOf(group.first().name, group.first().herb, group)
+            if (total < threshold - 1e-9) {
+                if (key !in tracked) {
+                    val fallback = group.mapNotNull { it.updatedAt.takeIf { t -> t > 0L } }.minOrNull() ?: now
+                    tracked[key] = minOf(deriveLowSince(context, key, total, threshold, fallback), now)
+                }
+            } else {
+                tracked.remove(key)
+            }
+        }
+        if (onlyKeys != null) {
+            // 指定药名已从库存中消失时同步清理。
+            onlyKeys.forEach { key -> if (!byName.containsKey(key)) tracked.remove(key) }
+        }
+        if (tracked != before) saveLowSince(context, tracked)
+        return tracked
     }
 
     private fun seedFromInventory(context: Context): List<Item> =
@@ -331,6 +423,7 @@ object PrepRepository {
         val rows = InventoryRepository.load(context).filter { normalize(it.name) in wanted }
         val byName = rows.groupBy { normalize(it.name) }
         val state = loadState(context)
+        refreshLowSince(context, wanted)
         var changed = 0
         var noNeedChanged = false
         val noNeed = state.noNeed.toMutableSet()
@@ -381,6 +474,7 @@ object PrepRepository {
         if (rows.isEmpty()) return
         val total = rows.sumOf { it.stock }
         val threshold = thresholdOf(rows.first().name, rows.first().herb, rows)
+        refreshLowSince(context, setOf(key))
         val state = loadState(context)
         val noNeed = state.noNeed.toMutableSet()
         // 发生过真实销售，就说明这个药并非“无需备货”，无论库存是否已低于预警线。
@@ -410,6 +504,7 @@ object PrepRepository {
         if (rows.isEmpty()) return
         val total = rows.sumOf { it.stock }
         val threshold = thresholdOf(rows.first().name, rows.first().herb, rows)
+        refreshLowSince(context, setOf(key))
         val state = loadState(context)
         var changed = false
         val next = state.items.map { item ->
@@ -433,6 +528,7 @@ object PrepRepository {
     /** 页面每轮扫描：未打“无需备货”标签、且库存低于预警值的药进入未备货列表。 */
     fun scan(context: Context): List<Item> {
         val state = loadState(context)
+        val lowSince = refreshLowSince(context)
         val inventory = InventoryRepository.load(context)
         val byName = inventory.groupBy { normalize(it.name) }
         val known = LinkedHashMap<String, Item>()
@@ -457,10 +553,11 @@ object PrepRepository {
             val threshold = thresholdOf(item.name, item.herb, group)
             val current = state.items.firstOrNull { normalize(it.name) == key }
             val list = current?.list ?: PENDING
+            val since = lowSince[key]
             when {
                 // 已执行 / 已备货是独立标签，不能因为库存低就丢回未备货。
-                list == PLANNED || list == DONE -> item.copy(stock = total, qty = current?.qty)
-                total < threshold -> item.copy(stock = total, qty = current?.qty, list = PENDING)
+                list == PLANNED || list == DONE -> item.copy(stock = total, qty = current?.qty, lowSince = since)
+                total < threshold -> item.copy(stock = total, qty = current?.qty, list = PENDING, lowSince = since)
                 else -> null
             }
         }.sortedWith(

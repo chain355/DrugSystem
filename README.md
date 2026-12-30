@@ -1,6 +1,6 @@
 # 青柴药库（TicketOcrApp）
 
-面向个体诊所与中药房日常工作的原生 Android 工具：票据 / 表格 / 追溯码 OCR、药品资料库、库存与备货管理。界面基于 **COUI-Kit 17.0.2**（ColorOS 凝光视效 Jetpack Compose 组件库）。
+面向个体诊所与中药房日常工作的原生 Android 工具：票据 / 表格 / 追溯码 OCR、药品资料库、库存与备货管理。界面基于 **COUI-Kit 17.0.3**（ColorOS 凝光视效 Jetpack Compose 组件库）。
 
 > 工程目录与包名仍为 `TicketOcrApp` / `com.example.ticketocr`，应用显示名为「青柴药库」。
 
@@ -16,7 +16,7 @@
 
 ## 技术栈
 
-- Kotlin 2.4.20 + Jetpack Compose + COUI 17.0.2（Maven Central: `io.github.itoseo:coui` / `coui-icons` / `coui-material3`）
+- Kotlin 2.4.20 + Jetpack Compose + COUI 17.0.3（Maven Central: `io.github.itoseo:coui` / `coui-icons` / `coui-material3`）
 - AGP 9.4.1 / Gradle 9.6.0 / JDK 17
 - compileSdk 37（minor 2）、targetSdk 37、minSdk 31、buildTools 37.0.0
 - ONNX Runtime Android 1.19.2（PP-OCRv4 本地推理）、ZXing 3.5.4、CameraX 1.5.3、Coil 2.7.0

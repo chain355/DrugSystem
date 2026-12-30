@@ -291,6 +291,11 @@ private fun PrepScreen(
     val pending = items.filter { it.list == PrepRepository.PENDING }
     val planned = items.filter { it.list == PrepRepository.PLANNED }
     val done = items.filter { it.list == PrepRepository.DONE }
+    val now = System.currentTimeMillis()
+    val recentPending = pending.filter { item ->
+        val since = item.lowSince ?: return@filter false
+        now - since <= PrepRepository.RECENT_LOW_MS
+    }
 
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AnimatedContent(
@@ -378,6 +383,7 @@ private fun PrepScreen(
                         if (page == 0) {
                             PendingList(
                                 items = pending,
+                                recent = recentPending,
                                 prices = prices,
                                 backdrop = backdrop,
                                 onPick = { item, qty -> onPick(item.name, PrepRepository.PLANNED, qty) },
@@ -475,9 +481,12 @@ private fun PrepScreen(
     }
 }
 
+private enum class PendingBoard(val key: String) { RECENT("r"), COMMON("c"), NORMAL("n") }
+
 @Composable
 private fun PendingList(
     items: List<PrepRepository.Item>,
+    recent: List<PrepRepository.Item>,
     prices: Map<String, PrepRepository.Price>,
     backdrop: CouiBackdrop,
     onPick: (PrepRepository.Item, Double) -> Unit,
@@ -487,20 +496,34 @@ private fun PendingList(
 ) {
     val colors = CouiTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState { 2 }
-    // 常用 / 普通各自维护滚动位置，横划切换时不互相带入库存位置。
+    val pagerState = rememberPagerState { 3 }
+    // 近期缺货 / 常用 / 普通各自维护滚动位置，横划切换时不互相带入库存位置。
+    val recentListState = rememberLazyListState()
     val commonListState = rememberLazyListState()
     val normalListState = rememberLazyListState()
+    val boards = listOf(PendingBoard.RECENT, PendingBoard.COMMON, PendingBoard.NORMAL)
 
     Column(Modifier.fillMaxSize()) {
         ChipTabRow(
             items = listOf(
+                CouiChipTabItem(key = "recent", label = "近期缺货"),
                 CouiChipTabItem(key = "common", label = "常用"),
                 CouiChipTabItem(key = "normal", label = "普通"),
             ),
-            selectedKey = if (pagerState.currentPage == 0) "common" else "normal",
+            selectedKey = boards.getOrElse(pagerState.currentPage) { PendingBoard.COMMON }.let {
+                when (it) {
+                    PendingBoard.RECENT -> "recent"
+                    PendingBoard.COMMON -> "common"
+                    PendingBoard.NORMAL -> "normal"
+                }
+            },
             onSelectedKeyChange = { key ->
-                scope.launch { pagerState.animateScrollToPage(if (key == "common") 0 else 1) }
+                val page = when (key) {
+                    "recent" -> 0
+                    "normal" -> 2
+                    else -> 1
+                }
+                scope.launch { pagerState.animateScrollToPage(page) }
             },
             backdrop = backdrop,
             dark = CouiTheme.isDark,
@@ -512,10 +535,15 @@ private fun PendingList(
             beyondViewportPageCount = 1,
             userScrollEnabled = true,
         ) { page ->
+            val board = boards.getOrElse(page) { PendingBoard.COMMON }
             PendingPage(
-                items = items,
-                common = page == 0,
-                listState = if (page == 0) commonListState else normalListState,
+                items = if (board == PendingBoard.RECENT) recent else items,
+                board = board,
+                listState = when (board) {
+                    PendingBoard.RECENT -> recentListState
+                    PendingBoard.COMMON -> commonListState
+                    PendingBoard.NORMAL -> normalListState
+                },
                 prices = prices,
                 onPick = onPick,
                 onCustom = onCustom,
@@ -529,7 +557,7 @@ private fun PendingList(
 @Composable
 private fun PendingPage(
     items: List<PrepRepository.Item>,
-    common: Boolean,
+    board: PendingBoard,
     listState: androidx.compose.foundation.lazy.LazyListState,
     prices: Map<String, PrepRepository.Price>,
     onPick: (PrepRepository.Item, Double) -> Unit,
@@ -539,8 +567,12 @@ private fun PendingPage(
 ) {
     val colors = CouiTheme.colorScheme
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    val filtered = remember(items, common) {
-        items.filter { PrepRepository.isCommon(it.name) == common }
+    val filtered = remember(items, board) {
+        when (board) {
+            PendingBoard.RECENT -> items
+            PendingBoard.COMMON -> items.filter { PrepRepository.isCommon(it.name) }
+            PendingBoard.NORMAL -> items.filter { !PrepRepository.isCommon(it.name) }
+        }
     }
     val groups = remember(filtered) {
         filtered.groupBy { round(it.stock * 1000) / 1000 to it.unit }
@@ -554,8 +586,11 @@ private fun PendingPage(
     }
     if (filtered.isEmpty()) {
         Empty(
-            if (common) "没有低于预警值的常用药品，或全部已备货"
-            else "没有低于预警值的普通药品，或全部已备货",
+            when (board) {
+                PendingBoard.RECENT -> "近七天没有新近缺货的药品"
+                PendingBoard.COMMON -> "没有低于预警值的常用药品，或全部已备货"
+                PendingBoard.NORMAL -> "没有低于预警值的普通药品，或全部已备货"
+            },
             Modifier.fillMaxSize(),
         )
         return
@@ -568,7 +603,7 @@ private fun PendingPage(
         groups.forEach { (key, rows) ->
             val title = "库存 ${qtyText(key.first, key.second)}"
             val isCollapsed = collapsed[title] == true
-            stickyHeader(key = "pg_${if (common) "c" else "n"}_$title") {
+            stickyHeader(key = "pg_${board.key}_$title") {
                 StickyHeaderBackground {
                     CollapsibleSectionHeader(
                         title = title,
@@ -578,7 +613,7 @@ private fun PendingPage(
                     )
                 }
             }
-            item(key = "p_body_${if (common) "c" else "n"}_$title") {
+            item(key = "p_body_${board.key}_$title") {
                 AnimatedVisibility(
                     visible = !isCollapsed,
                     enter = expandVertically(animationSpec = tween(300, easing = FastOutSlowInEasing)) +
