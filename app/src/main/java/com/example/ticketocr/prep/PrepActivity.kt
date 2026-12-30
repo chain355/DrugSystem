@@ -418,7 +418,7 @@ private fun PrepScreen(
                 CouiButton(
                     modifier = Modifier.weight(0.36f),
                     onClick = { onSellInventory(null) },
-                    backdrop = null,
+                    backdrop = backdrop,
                     dark = CouiTheme.isDark,
                     style = CouiButtonStyle.Secondary,
                     colors = CouiButtonDefaults.secondaryColors(),
@@ -429,7 +429,7 @@ private fun PrepScreen(
                     modifier = Modifier.weight(0.64f),
                     onClick = onExecute,
                     enabled = planned.isNotEmpty(),
-                    backdrop = null,
+                    backdrop = backdrop,
                     dark = CouiTheme.isDark,
                     style = CouiButtonStyle.Primary,
                     themeTint = colors.accent,
