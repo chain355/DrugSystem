@@ -22,6 +22,16 @@ object Normalize {
     /** 紧凑格式日期：yyyyMMdd，8 位连续数字。 */
     private val COMPACT_DATE = Regex("""(\d{4})(\d{2})(\d{2})""")
 
+
+    /** 按公历校验年月日（含大小月 / 闰年），避免 2 月 31 日、9 月 31 日等伪日期。 */
+    private fun isRealDate(year: Int, month: Int, day: Int): Boolean {
+        if (year !in 1900..2100 || month !in 1..12 || day !in 1..31) return false
+        val cal = Calendar.getInstance()
+        cal.clear()
+        cal.set(year, month - 1, 1)
+        return day <= cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+
     /** 解析 8 位紧凑日期；月日不合法返回 null。 */
     private fun parseCompact(text: String): Triple<Int, Int, Int>? {
         val m = COMPACT_DATE.find(text) ?: return null
@@ -30,7 +40,7 @@ object Normalize {
         val y = m.groupValues[1].toIntOrNull() ?: return null
         val month = m.groupValues[2].toIntOrNull() ?: return null
         val day = m.groupValues[3].toIntOrNull() ?: return null
-        if (month !in 1..12 || day !in 1..31) return null
+        if (!isRealDate(y, month, day)) return null
         return Triple(y, month, day)
     }
 
@@ -43,7 +53,7 @@ object Normalize {
             val year = m.groupValues[1].toIntOrNull() ?: return text
             val month = m.groupValues[2].toIntOrNull() ?: return text
             val day = m.groupValues[3].toIntOrNull() ?: return text
-            if (month !in 1..12 || day !in 1..31) return text
+            if (!isRealDate(year, month, day)) return text
             return String.format(Locale.getDefault(), "%04d-%02d-%02d", year, month, day)
         }
         parseCompact(text)?.let { (year, month, day) ->
@@ -62,7 +72,7 @@ object Normalize {
             val year = m.groupValues[1].toIntOrNull() ?: return false
             val month = m.groupValues[2].toIntOrNull() ?: return false
             val day = m.groupValues[3].toIntOrNull() ?: return false
-            return year in 1900..2100 && month in 1..12 && day in 1..31
+            return isRealDate(year, month, day)
         }
         val compact = parseCompact(text) ?: return false
         return compact.first in 1900..2100
@@ -84,7 +94,7 @@ object Normalize {
         } else {
             parseCompact(text) ?: return false
         }
-        if (month !in 1..12 || day !in 1..31) return false
+        if (!isRealDate(year, month, day)) return false
         val nowYear = Calendar.getInstance().get(Calendar.YEAR)
         return year in nowYear..(nowYear + 5)
     }

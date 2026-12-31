@@ -728,6 +728,11 @@ object ReceiptParser {
         RegexOption.IGNORE_CASE,
     )
 
+    /** 纯中文剂型尾：用于识别被 OCR 截去一字、但形态仍明确的药品明细名。 */
+    private val DOSAGE_NAME_END = Regex(
+        """(?:胶囊|颗粒|糖浆剂|糖浆|口服液|注射液|滴眼液|滴鼻液|喷雾剂|凝胶|洗剂|片剂|丸剂|软膏|乳膏|栓剂|贴膏|片|丸|散|栓|贴)${'$'}""",
+    )
+
     /** 药品批准文号（国药准字 Z/H/S/…+8 位数字），常与产地黏在同一个框里。 */
     private val APPROVAL_REGEX = Regex("""国药准字[AHZSJFTB]\d{8}""")
 
@@ -805,7 +810,13 @@ object ReceiptParser {
         // 视为落款人名残片，不当作药品行；有商品信号时保留，避免误伤首字恰为姓氏的中药名。
         val personOnly = names.all { PersonDictionary.isPersonName(it) } && !hard
         if (personOnly) return false
-        return if (inDictionary) hard || soft else hard
+        // 药名被 OCR 截字（如 头孢克肟胶囊 -> 头孢克胶囊）时字典可能模糊命中不到，
+        // 但「纯中文 + 剂型后缀」本身已足够判断它是明细锚点，避免被下一行药名误吞数字。
+        val dosageFormName = names.any { token ->
+            token.length >= 4 && token.all { it.code in 0x4E00..0x9FFF } &&
+                DOSAGE_NAME_END.containsMatchIn(token)
+        }
+        return if (inDictionary) hard || soft else hard || dosageFormName
     }
 
     /** 独立包装形态词（袋装 / 盒装…）：是规格信号，不是药名。 */

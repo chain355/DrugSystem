@@ -35,6 +35,8 @@ import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.CorrectionLog
 import com.example.ticketocr.util.OcrDebugLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,6 +60,7 @@ class ResultActivity : ComponentActivity() {
     private var pendingImport by mutableStateOf<PendingImport?>(null)
     private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
     private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
+    private var draftSaveJob: Job? = null
 
     private data class PendingImport(
         val record: TicketRecord,
@@ -125,6 +128,9 @@ class ResultActivity : ComponentActivity() {
                                         if (ii != itemIndex) drugs
                                         else MatrixSupport.applyCellEdit(drugs, drugIndex, fieldIndex, value, live)
                                     }
+                                    if (!(live && fieldIndex == MatrixSupport.F_EXPIRY)) {
+                                        scheduleDraftSave(s.record.id, matrixMem.value)
+                                    }
                                 },
                                 onDeleteDrug = { itemIndex, drugIndex ->
                                     dirty = true
@@ -137,6 +143,7 @@ class ResultActivity : ComponentActivity() {
                                             survivors
                                         }
                                     }
+                                    scheduleDraftSave(s.record.id, matrixMem.value)
                                 },
                                 onAddDrug = { itemIndex ->
                                     dirty = true
@@ -154,9 +161,14 @@ class ResultActivity : ComponentActivity() {
                                                 .apply { add(MatrixSupport.emptyDrugCol(supplier)) }
                                         }
                                     }
+                                    scheduleDraftSave(s.record.id, matrixMem.value)
                                 },
                                 onSave = { saveEdits(s.record, matrixMem.value) },
-                                onDiscard = { },
+                                onDiscard = {
+                                    draftSaveJob?.cancel()
+                                    ResultDraftStore.clear(this@ResultActivity, s.record.id)
+                                    dirty = false
+                                },
                                 onBack = { finish() },
                                 onExport = { export(s.record, matrixMem.value) },
                                 onImportInventory = { importInventory(s.record, matrixMem.value) },
@@ -226,7 +238,11 @@ class ResultActivity : ComponentActivity() {
                     if (record == null) {
                         state = UiState.Error("记录不存在或已清理")
                     } else {
-                        state = UiState.Success(record, MatrixSupport.build(record))
+                        val draft = if (record.isTableOnly) null else withContext(Dispatchers.IO) {
+                            ResultDraftStore.load(this@ResultActivity, record.id)
+                        }
+                        if (draft != null) dirty = true
+                        state = UiState.Success(record, draft ?: MatrixSupport.build(record))
                     }
                 }
             }.onFailure { throwable ->
@@ -261,11 +277,19 @@ class ResultActivity : ComponentActivity() {
                 }
             }.onSuccess { record ->
                 withContext(Dispatchers.Main) {
-                    val newMatrix = MatrixSupport.build(record)
+                    val draft = if (!force && !record.isTableOnly) {
+                        withContext(Dispatchers.IO) { ResultDraftStore.load(this@ResultActivity, record.id) }
+                    } else {
+                        null
+                    }
+                    val newMatrix = draft ?: MatrixSupport.build(record)
                     // 刷新后提取数据有变动即视为已编辑，右上角显示保存按钮。
                     pendingOldMatrix?.let { old -> dirty = dirty || !MatrixSupport.matrixEquals(old, newMatrix) }
                     pendingOldMatrix = null
+                    if (draft != null) dirty = true
+                    if (force) ResultDraftStore.clear(this@ResultActivity, record.id)
                     state = UiState.Success(record, newMatrix)
+                    if (dirty && !record.isTableOnly) scheduleDraftSave(record.id, newMatrix)
                 }
             }.onFailure { throwable ->
                 OcrDebugLog.flush(this@ResultActivity)
@@ -299,7 +323,9 @@ class ResultActivity : ComponentActivity() {
             return
         }
         runCatching { (application as TicketOcrApp).repository.update(newRecord) }
-        dirty = true
+        draftSaveJob?.cancel()
+        ResultDraftStore.clear(this, current.record.id)
+        dirty = false
         state = UiState.Success(newRecord, MatrixSupport.build(newRecord))
     }
 
@@ -308,6 +334,8 @@ class ResultActivity : ComponentActivity() {
         val edited = MatrixSupport.applyMatrix(record, matrix)
         CorrectionLog.reportEdits(this, record, edited)
         runCatching { (application as TicketOcrApp).repository.update(edited) }
+        draftSaveJob?.cancel()
+        ResultDraftStore.clear(this, record.id)
         dirty = false
         Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
     }
@@ -317,6 +345,8 @@ class ResultActivity : ComponentActivity() {
         val edited = applyTableDrafts(record, drafts)
         CorrectionLog.reportEdits(this, record, edited)
         runCatching { (application as TicketOcrApp).repository.update(edited) }
+        draftSaveJob?.cancel()
+        ResultDraftStore.clear(this, record.id)
         dirty = false
         Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
     }
@@ -388,6 +418,13 @@ class ResultActivity : ComponentActivity() {
                     )
                 }
             }
+            if (outcome.success) {
+                val current = state as? UiState.Success
+                val rid = current?.record?.id ?: pending.record.id
+                draftSaveJob?.cancel()
+                ResultDraftStore.clear(this@ResultActivity, rid)
+                dirty = false
+            }
             importOutcome = outcome
         }
     }
@@ -397,6 +434,8 @@ class ResultActivity : ComponentActivity() {
         val edited = MatrixSupport.applyMatrix(record, matrix)
         CorrectionLog.reportEdits(this, record, edited)
         runCatching { (application as TicketOcrApp).repository.update(edited) }
+        draftSaveJob?.cancel()
+        ResultDraftStore.clear(this, record.id)
         dirty = false
         when (val result = TicketTxtExporter(this).export(edited)) {
             is TicketTxtExporter.Result.Success ->
@@ -404,6 +443,33 @@ class ResultActivity : ComponentActivity() {
             is TicketTxtExporter.Result.Failure ->
                 Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** 编辑后延迟落盘草稿，避免逐字输入时频繁写文件；onStop 时再同步兜底。 */
+    private fun scheduleDraftSave(
+        recordId: String,
+        matrix: List<List<MutableList<String>>>,
+    ) {
+        val snapshot = matrix.map { drugs -> drugs.map { it.toList() } }
+        draftSaveJob?.cancel()
+        draftSaveJob = lifecycleScope.launch {
+            delay(350)
+            withContext(Dispatchers.IO) { ResultDraftStore.save(this@ResultActivity, recordId, snapshot) }
+        }
+    }
+
+    override fun onStop() {
+        // 小窗 / 切后台时 Activity 可能被系统回收，离开前同步保存未提交的编辑。
+        val current = state as? UiState.Success
+        val m = matrixState?.value
+        if (current != null && m != null && !current.record.isTableOnly) {
+            if (dirty) {
+                ResultDraftStore.save(this, current.record.id, m.map { drugs -> drugs.map { it.toList() } })
+            } else {
+                ResultDraftStore.clear(this, current.record.id)
+            }
+        }
+        super.onStop()
     }
 
     override fun onBackPressed() {

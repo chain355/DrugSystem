@@ -1574,8 +1574,8 @@ private fun androidx.compose.foundation.layout.RowScope.DatePickSegment(
 /** 某年某月的天数。 */
 private fun daysInMonth(year: Int, month: Int): Int {
     val cal = java.util.Calendar.getInstance()
-    cal.set(java.util.Calendar.YEAR, year)
-    cal.set(java.util.Calendar.MONTH, month - 1)
+    cal.clear()
+    cal.set(year, month - 1, 1)
     return cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
 }
 
