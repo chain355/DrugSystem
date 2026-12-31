@@ -174,34 +174,50 @@ fun AppLargeTopBar(
     onBack: (() -> Unit)? = null,
     dark: Boolean = CouiTheme.isDark,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    useScaffoldBackdrop: Boolean = false,
 ) {
     val contentColor = if (dark) Color.White else CouiTheme.colorScheme.onSurface
-    val backdrop = rememberAppBackdrop()
-    LargeTopAppBar(
-        modifier = modifier,
-        title = {
-            Text(
-                text = title,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                TopAppBarButton(onClick = onBack) {
-                    Icon(
-                        imageVector = CouiIcons.Filled.Back,
-                        contentDescription = "返回",
-                        tint = contentColor,
-                    )
-                }
+    val titleContent: @Composable () -> Unit = {
+        Text(
+            text = title,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    val navigation: @Composable () -> Unit = {
+        if (onBack != null) {
+            TopAppBarButton(onClick = onBack) {
+                Icon(
+                    imageVector = CouiIcons.Filled.Back,
+                    contentDescription = "返回",
+                    tint = contentColor,
+                )
             }
-        },
-        actions = actions,
-        scrollBehavior = scrollBehavior,
-        dark = dark,
-        colors = CouiTopAppBarDefaults.colors(dark = dark),
-        backdrop = backdrop,
-    )
+        }
+    }
+    if (useScaffoldBackdrop) {
+        // 放在 COUI Scaffold.topBar 槽位时不传 backdrop，改用 Scaffold 自动录制的正文源，
+        // 由 COUI LargeTopAppBar 原生绘制渐变模糊，避免空源/自采样导致黑块或闪退。
+        LargeTopAppBar(
+            modifier = modifier,
+            title = titleContent,
+            navigationIcon = navigation,
+            actions = actions,
+            scrollBehavior = scrollBehavior,
+            dark = dark,
+            colors = CouiTopAppBarDefaults.colors(dark = dark),
+        )
+    } else {
+        LargeTopAppBar(
+            modifier = modifier,
+            title = titleContent,
+            navigationIcon = navigation,
+            actions = actions,
+            scrollBehavior = scrollBehavior,
+            dark = dark,
+            colors = CouiTopAppBarDefaults.colors(dark = dark),
+            backdrop = rememberAppBackdrop(),
+        )
+    }
 }

@@ -1,6 +1,7 @@
 package com.example.ticketocr.ui.library
 
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -19,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,9 +38,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,11 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ticketocr.R
@@ -74,6 +82,9 @@ import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
+import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.chip.ChipTabRow
 import com.itos.coui.icons.CouiIcons
@@ -89,10 +100,18 @@ import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.TopAppBarButton
+import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private val LIBRARY_TABS = listOf(
+    LibraryEntry.KIND_HERB to "中药",
+    LibraryEntry.KIND_FORMULA to "方剂",
+    LibraryEntry.KIND_POINT to "穴位",
+)
 
 /**
  * 查资料：内置中药 / 方剂 / 穴位离线资料库。
@@ -111,7 +130,14 @@ class LibraryActivity : ComponentActivity() {
             AppTheme {
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
-                val backdrop = rememberAppBackdrop()
+                val colors = CouiTheme.colorScheme
+                val bodyBackdrop = rememberCouiBackdrop(parent = null, diagnosticName = "library_body")
+                val browsePagerState = rememberPagerState(pageCount = { LIBRARY_TABS.size })
+                var browseTab by rememberSaveable { mutableIntStateOf(0) }
+                LaunchedEffect(browsePagerState.currentPage) { browseTab = browsePagerState.currentPage }
+                var headerHeightPx by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val headerHeight = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else 168.dp
                 var query by remember { mutableStateOf("") }
                 var sheetVisible by remember { mutableStateOf(false) }
                 var detail by remember { mutableStateOf<LibraryEntry?>(null) }
@@ -143,54 +169,74 @@ class LibraryActivity : ComponentActivity() {
 
                 BackHandler(enabled = detail != null) { detail = null }
 
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CouiTheme.colorScheme.background)
-                        .statusBarsPadding(),
-                ) {
-                    val searchState = rememberCouiSearchBarState(true)
-                    SearchBar(
-                        state = searchState,
-                        query = query,
-                        onQueryChange = { query = it },
-                        onExpandedChange = { expanded ->
-                            if (!expanded) finish()
-                        },
-                        placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
-                        cancelText = "取消",
-                        clearDescription = "清空",
-                        backdrop = backdrop,
-                        onSearch = { submitted = query.trim() },
-                    )
-
-                    val openDetail: (LibraryEntry) -> Unit = { entry ->
-                        scope.launch {
-                            LibraryRepository.recordView(context, entry)
-                            browseRevision++
-                        }
-                        detail = entry
+                val openDetail: (LibraryEntry) -> Unit = { entry ->
+                    scope.launch {
+                        LibraryRepository.recordView(context, entry)
+                        browseRevision++
                     }
+                    detail = entry
+                }
 
-                    when {
-                        submitted.isBlank() -> if (browseLoaded) {
-                            BrowseList(
-                                entries = browse,
-                                modifier = Modifier.weight(1f),
+                // 正文层负责录制真实不透明采样源；顶栏、搜索框、ChipTab 作为后绘制的浮层消费它，
+                // 避免把浮层录进自己的采样源（自采样会在部分机型出现黑块/闪退）。
+                Box(Modifier.fillMaxSize().background(colors.background)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .couiBackdrop(bodyBackdrop)
+                            .background(colors.background),
+                    ) {
+                        when {
+                            submitted.isBlank() -> if (browseLoaded) {
+                                BrowsePager(
+                                    entries = browse,
+                                    pagerState = browsePagerState,
+                                    topInset = headerHeight,
+                                    onOpenDetail = openDetail,
+                                    onAdd = { sheetVisible = true },
+                                )
+                            } else {
+                                LibraryLoading(Modifier.fillMaxSize().padding(top = headerHeight))
+                            }
+                            result.isEmpty -> NoResult(
+                                Modifier.fillMaxSize().padding(top = headerHeight),
+                                submitted,
+                                onAdd = { sheetVisible = true },
+                            )
+                            else -> ResultList(
+                                result = result,
+                                modifier = Modifier.fillMaxSize().padding(top = headerHeight),
                                 onOpenDetail = openDetail,
                                 onAdd = { sheetVisible = true },
                             )
-                        } else {
-                            LibraryLoading(Modifier.weight(1f))
                         }
-                        result.isEmpty -> NoResult(Modifier.weight(1f), submitted, onAdd = { sheetVisible = true })
-                        else -> ResultList(
-                            result = result,
-                            modifier = Modifier.weight(1f),
-                            onOpenDetail = openDetail,
-                            onAdd = { sheetVisible = true },
-                        )
                     }
+
+                    LibraryHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { headerHeightPx = it.height },
+                        backdrop = bodyBackdrop,
+                        fadeHeight = headerHeight + 12.dp,
+                        query = query,
+                        onQueryChange = { query = it },
+                        onCancel = { finish() },
+                        onSearch = { submitted = query.trim() },
+                        onBack = {
+                            if (submitted.isNotBlank()) {
+                                submitted = ""
+                                query = ""
+                            } else {
+                                finish()
+                            }
+                        },
+                        showTabs = submitted.isBlank(),
+                        selectedTabIndex = browseTab,
+                        onTabSelected = { index ->
+                            browseTab = index
+                            scope.launch { browsePagerState.animateScrollToPage(index) }
+                        },
+                    )
                 }
 
                 DetailOverlay(
@@ -249,42 +295,36 @@ private fun LibraryLoading(modifier: Modifier) {
 }
 
 /**
- * 首屏资料列表：ChipTab 切换中药 / 方剂 / 穴位，当前分类内按搜索次数从高到低排序。
- * 搜索次数相同时按标题稳定排序，避免每次进入顺序漂移。
+ * 首屏资料列表：三个分类页横向排列，列表内左/右滑动即可切换分类；
+ * 当前分类内按搜索次数从高到低排序（次数相同按标题稳定排序）。
  */
 @Composable
-private fun BrowseList(
+private fun BrowsePager(
     entries: List<LibraryEntry>,
-    modifier: Modifier,
+    pagerState: PagerState,
+    topInset: Dp,
     onOpenDetail: (LibraryEntry) -> Unit,
     onAdd: () -> Unit,
 ) {
-    val colors = CouiTheme.colorScheme
-    val tabs = listOf(
-        LibraryEntry.KIND_HERB to "中药",
-        LibraryEntry.KIND_FORMULA to "方剂",
-        LibraryEntry.KIND_POINT to "穴位",
-    )
-    var selectedKey by rememberSaveable { mutableStateOf(LibraryEntry.KIND_HERB) }
-    val sorted = remember(entries, selectedKey) {
-        entries.filter { it.kind == selectedKey }
-            .sortedWith(compareByDescending<LibraryEntry> { it.frequency }.thenBy { it.title })
+    val sortedByPage = remember(entries) {
+        LIBRARY_TABS.map { (kind, _) ->
+            entries.filter { it.kind == kind }
+                .sortedWith(compareByDescending<LibraryEntry> { it.frequency }.thenBy { it.title })
+        }
     }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(colors.background),
-    ) {
-        ChipTabRow(
-            items = tabs.map { (key, label) -> CouiChipTabItem(key = key, label = label) },
-            selectedKey = selectedKey,
-            onSelectedKeyChange = { key -> selectedKey = key as? String ?: LibraryEntry.KIND_HERB },
-            backdrop = rememberAppBackdrop(),
-            dark = CouiTheme.isDark,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        val sorted = sortedByPage[page]
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = topInset + 8.dp,
+                bottom = 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             items(sorted, key = { "${it.kind}-${it.title}-${it.parentTitle}" }) { entry ->
@@ -300,6 +340,112 @@ private fun BrowseList(
                     onClick = onAdd,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 查资料首屏顶栏：TopAppBarSurface 原生渐变模糊覆盖整块头部，搜索框与 ChipTabRow
+ * 都使用同一份正文采样源；头部容器不铺不透明底色，滚动的列表从下方透出。
+ */
+@Composable
+private fun LibraryHeader(
+    modifier: Modifier,
+    backdrop: CouiBackdrop,
+    fadeHeight: Dp,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSearch: () -> Unit,
+    onBack: () -> Unit,
+    showTabs: Boolean,
+    selectedTabIndex: Int,
+    onTabSelected: (Int) -> Unit,
+) {
+    val colors = CouiTheme.colorScheme
+    val dark = CouiTheme.isDark
+    val searchState = rememberCouiSearchBarState(true)
+    Box(modifier) {
+        TopAppBarSurface(
+            modifier = Modifier.matchParentSize(),
+            backdrop = backdrop,
+            fadeHeight = fadeHeight,
+            dark = dark,
+        ) {}
+        Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    TopAppBarButton(onClick = onBack, backdrop = backdrop) {
+                        Icon(
+                            imageVector = CouiIcons.Filled.Back,
+                            contentDescription = "返回",
+                            tint = colors.onSurface,
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = CouiIcons.Filled.Back,
+                            contentDescription = "返回",
+                            tint = colors.onSurface,
+                        )
+                    }
+                }
+                Text(
+                    text = "查资料",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+            SearchBar(
+                state = searchState,
+                query = query,
+                onQueryChange = onQueryChange,
+                onExpandedChange = { expanded ->
+                    if (!expanded) onCancel()
+                },
+                placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
+                cancelText = "取消",
+                clearDescription = "清空",
+                backdrop = backdrop,
+                onSearch = { onSearch() },
+            )
+            if (showTabs) {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    ChipTabRow(
+                        items = LIBRARY_TABS.map { (kind, label) -> CouiChipTabItem(key = kind, label = label) },
+                        selectedKey = LIBRARY_TABS[selectedTabIndex.coerceIn(0, LIBRARY_TABS.lastIndex)].first,
+                        onSelectedKeyChange = { key ->
+                            val index = LIBRARY_TABS.indexOfFirst { it.first == key }
+                            if (index >= 0 && index != selectedTabIndex) onTabSelected(index)
+                        },
+                        backdrop = backdrop,
+                        dark = dark,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                } else {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LIBRARY_TABS.forEachIndexed { index, (_, label) ->
+                            FilterChip(
+                                selected = index == selectedTabIndex,
+                                onClick = { onTabSelected(index) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -349,7 +495,6 @@ private fun ResultList(
         Column(
             modifier
                 .fillMaxWidth()
-                .background(colors.background)
                 .padding(horizontal = 16.dp),
         ) {
             // 分段选择器固定在列表上方，不随横划 / 滚动移动，避免出现「两个分段器」的错觉。
@@ -383,7 +528,6 @@ private fun ResultList(
     Column(
         modifier
             .fillMaxWidth()
-            .background(colors.background)
             .padding(horizontal = 16.dp),
     ) {
         LibraryLazyList(

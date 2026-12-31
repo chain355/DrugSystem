@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelDownloader
 import com.example.ticketocr.model.ModelStore
+import com.example.ticketocr.model.ModelUpdateRepository
 import com.example.ticketocr.settings.AppSettings
 import com.example.ticketocr.settings.BackupManager
 import com.example.ticketocr.settings.RecentsHider
@@ -70,6 +71,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider as CouiDivider
 import com.itos.coui.layout.Group as CouiGroup
 import com.itos.coui.layout.Item as CouiItem
+import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu as CouiMenu
 import com.itos.coui.menu.couiMenuAnchor
@@ -134,7 +136,8 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
     var showBackupDialog by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(ModelStore.readyIds(context)) }
     val modelProgress = remember { mutableStateMapOf<String, Int>() }
-    var downloadingModelId by remember { mutableStateOf<String?>(null) }
+    val modelDownloading = remember { mutableStateMapOf<String, Boolean>() }
+    val modelChecking = remember { mutableStateMapOf<String, Boolean>() }
 
     fun toast(text: String) {
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
@@ -239,8 +242,8 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
     }
 
     fun downloadModel(model: AppModel) {
-        if (downloadingModelId != null) return
-        downloadingModelId = model.id
+        if (model.id in modelDownloading || model.id in modelChecking) return
+        modelDownloading[model.id] = true
         modelProgress[model.id] = 0
         scope.launch {
             val main = Handler(Looper.getMainLooper())
@@ -249,13 +252,47 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                     main.post { if (model.id in modelProgress) modelProgress[model.id] = p }
                 }
             }
-            downloadingModelId = null
+            modelDownloading.remove(model.id)
             modelProgress.remove(model.id)
             result.onSuccess {
                 modelReady = modelReady + model.id
                 toast("已下载：${model.title}")
             }.onFailure {
                 toast("下载失败：${it.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /** 检测 GitHub 模型源的最新 models-v* 版本；发现新版后直接下载并替换本地模型。 */
+    fun checkModelUpdate(model: AppModel) {
+        if (model.id in modelChecking || model.id in modelDownloading) return
+        modelChecking[model.id] = true
+        scope.launch {
+            val result = runCatching { ModelUpdateRepository.findUpdate(context, model) }
+            modelChecking.remove(model.id)
+            result.onSuccess { target ->
+                if (target == null) {
+                    toast("${model.title} 已是最新版本（${ModelStore.installedTag(context, model)}）")
+                    return@launch
+                }
+                modelDownloading[model.id] = true
+                modelProgress[model.id] = 0
+                val main = Handler(Looper.getMainLooper())
+                val update = runCatching {
+                    ModelDownloader.update(context, model, target) { p, _, _ ->
+                        main.post { if (model.id in modelProgress) modelProgress[model.id] = p }
+                    }
+                }
+                modelDownloading.remove(model.id)
+                modelProgress.remove(model.id)
+                update.onSuccess {
+                    modelReady = modelReady + model.id
+                    toast("已更新 ${model.title} 至 ${target.tag}")
+                }.onFailure {
+                    toast("更新失败：${it.message ?: "未知错误"}")
+                }
+            }.onFailure {
+                toast("检测更新失败：${it.message ?: "网络不可用"}")
             }
         }
     }
@@ -279,19 +316,30 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
         }
     }
 
-    Column(
-        Modifier
+    // 使用 COUI Scaffold 自动录制正文源，给 AppLargeTopBar 提供真实渐变模糊采样；
+    // 顶栏放进 topBar 槽位且不传空 backdrop，避免透明自采样、黑块或冷启动闪退。
+    Scaffold(
+        modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
             .nestedScroll(appBarBehavior.nestedScrollConnection),
-    ) {
-        AppLargeTopBar(title = "设置", onBack = onBack, scrollBehavior = appBarBehavior)
+        containerColor = colors.background,
+        topBar = {
+            AppLargeTopBar(
+                title = "设置",
+                onBack = onBack,
+                scrollBehavior = appBarBehavior,
+                useScaffoldBackdrop = true,
+            )
+        },
+    ) { contentPadding ->
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(settingsScroll)
-                .padding(bottom = 16.dp + if (embedded) 96.dp else 0.dp),
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    bottom = contentPadding.calculateBottomPadding() + 16.dp + if (embedded) 96.dp else 0.dp,
+                ),
         ) {
             CouiGroup(title = "外观与显示") {
                 SettingMenuRow(
@@ -476,8 +524,10 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                         model = model,
                         ready = model.id in modelReady,
                         progress = modelProgress[model.id],
-                        enabled = downloadingModelId == null,
+                        downloading = model.id in modelDownloading,
+                        checking = model.id in modelChecking,
                         onDownload = { downloadModel(model) },
+                        onCheckUpdate = { checkModelUpdate(model) },
                     )
                 }
             }
@@ -673,10 +723,15 @@ private fun ModelDownloadRow(
     model: AppModel,
     ready: Boolean,
     progress: Int?,
-    enabled: Boolean,
+    downloading: Boolean,
+    checking: Boolean,
     onDownload: () -> Unit,
+    onCheckUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
     val pageColors = CouiPageDefaults.themeColors()
+    val installedTag = ModelStore.installedTag(context, model)
+    val installedSize = ModelStore.installedSizeText(context, model)
     CouiItem(
         onClick = null,
         icon = {
@@ -690,34 +745,37 @@ private fun ModelDownloadRow(
         title = { CouiText(text = model.title, kind = CouiTextKind.ItemTitle, color = pageColors.title) },
         summary = {
             val status = when {
-                ready -> "已下载"
-                progress != null -> "正在下载"
+                downloading && ready -> "正在更新"
+                downloading -> "正在下载"
+                checking -> "正在检测更新"
+                ready -> "已下载 · $installedTag"
                 else -> model.description
             }
             CouiText(
-                text = "$status · ${model.sizeText}",
+                text = "$status · $installedSize",
                 kind = CouiTextKind.ItemSummary,
                 color = pageColors.summary,
             )
         },
         trailing = {
-            if (ready) {
-                CouiText(
-                    text = "已下载",
-                    kind = CouiTextKind.ItemValue,
-                    color = pageColors.summary,
-                )
-            } else {
-                CouiText(
-                    text = if (progress != null) "$progress%" else "下载",
-                    kind = CouiTextKind.ItemValue,
-                    color = pageColors.accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = enabled, onClick = onDownload)
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                )
+            val label = when {
+                downloading -> "${progress ?: 0}%"
+                !ready -> "下载"
+                checking -> "检测中…"
+                else -> "检测更新"
             }
+            val clickable = !downloading && !checking
+            CouiText(
+                text = label,
+                kind = CouiTextKind.ItemValue,
+                color = pageColors.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = clickable) {
+                        if (ready) onCheckUpdate() else onDownload()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            )
         },
     )
 }

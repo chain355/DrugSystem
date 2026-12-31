@@ -7,12 +7,13 @@
 ## 功能概览
 
 - **票据识别**：拍摄中药饮片 / 药品销售清单、出库单、随货同行单，离线 PP-OCRv4 ONNX 识别并结构化解析品名、规格、数量、单价、金额、效期等字段，可导出 Excel。
-- **离线模型按需下载**：APK 不再内置 OCR / 扫码辅助模型；首次使用扫描类功能时弹确认弹窗，或在设置页「模型下载」逐个下载到应用私有目录（不进入备份数据）。
+- **离线模型按需下载与更新**：APK 不再内置 OCR / 扫码辅助模型；首次使用扫描类功能时弹确认弹窗，或在设置页「模型下载」下载到应用私有目录（不进入备份数据）。已下载模型右侧提供「检测更新」，从 GitHub 模型资源 `models-v*` Release 检查新版并直接覆盖更新；多个模型可同时检测更新或并发下载。
 - **表格识别**：对双栏 / 合并单元格表格做结构化提取与手工校正。
 - **追溯码识别**：本地 ZXing 多朝向 / 分块 / 增强解码，失败时走 OCR 兜底提取 20 位追溯码；支持相册选图。
 - **销库存 / 备货**：按品种聚合多来源库存，支持近效期优先 / 库存量优先、按盒/袋/包等规格销库存与撤销；库存预警与备货清单。
-- **药品资料库**：首次进入按中药 / 方剂 / 穴位 ChipTab 分类，并按搜索次数从高到低展示资料条目；支持检索、本地编辑与字典导入。
+- **药品资料库**：首次进入按中药 / 方剂 / 穴位 ChipTab 分类，并按搜索次数从高到低展示资料条目；列表内左右横划即可切换分类；首屏顶栏、搜索框与 ChipTab 均使用 COUI 原生渐变模糊材质；支持检索、本地编辑与字典导入。
 - **可选云端 OCR**：未配置密钥时完全离线；用户可在 App 内自行录入腾讯云 OCR 密钥，密钥仅保存在本机私有目录，不随仓库或安装包分发。
+- **设置页**：采用 COUI Scaffold + 大标题顶栏原生渐变模糊，统一内嵌图标与模型下载管理。
 - **本地数据**：识别记录保存在应用私有目录，自动清理 7 天前记录；支持导出诊断日志与全套数据备份。
 
 ## 技术栈
@@ -73,7 +74,7 @@ app/src/main/
 
 ## 致谢与第三方
 
-- 模型来源：[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv4；APK 不内置，运行时由 [models-v1 模型资源 Release](https://github.com/chain355/DrugSystem/releases/tag/models-v1) 下载到本机私有目录
+- 模型来源：[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv4；APK 不内置，运行时由 [models-v1 模型资源 Release](https://github.com/chain355/DrugSystem/releases/tag/models-v1) 下载到本机私有目录，并通过 GitHub Releases 的 `models-v*` 资源检测更新
 - Android 端 ONNX 推理思路参考：[RapidOCR](https://github.com/RapidAI/RapidOcrAndroidOnnxCompose)
 - UI 组件库：[COUI-Kit](https://github.com/ItosEO/COUI-Kit)
 
