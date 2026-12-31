@@ -529,6 +529,11 @@ object PrepRepository {
     fun scan(context: Context): List<Item> {
         val state = loadState(context)
         val lowSince = refreshLowSince(context)
+        val now = System.currentTimeMillis()
+        val removedKeys = state.items
+            .filter { it.list == REMOVED }
+            .map { normalize(it.name) }
+            .toSet()
         val inventory = InventoryRepository.load(context)
         val byName = inventory.groupBy { normalize(it.name) }
         val known = LinkedHashMap<String, Item>()
@@ -547,13 +552,17 @@ object PrepRepository {
         }
         return known.values.mapNotNull { item ->
             val key = normalize(item.name)
-            if (key in state.noNeed) return@mapNotNull null
+            // 近期缺货窗口内，即使是未标记“常用”的药品（或原先被归档为无需备货的库外药），
+            // 只要库存刚跌破预警值，也要进入未备货并在「近期缺货」中展示；用户主动移除的除外。
+            if (key in removedKeys) return@mapNotNull null
             val group = byName[key]
             val total = group?.sumOf { it.stock } ?: 0.0
             val threshold = thresholdOf(item.name, item.herb, group)
             val current = state.items.firstOrNull { normalize(it.name) == key }
             val list = current?.list ?: PENDING
             val since = lowSince[key]
+            val recentLow = since != null && now - since <= RECENT_LOW_MS
+            if (key in state.noNeed && !recentLow) return@mapNotNull null
             when {
                 // 已执行 / 已备货是独立标签，不能因为库存低就丢回未备货。
                 list == PLANNED || list == DONE -> item.copy(stock = total, qty = current?.qty, lowSince = since)
