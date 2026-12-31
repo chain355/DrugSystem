@@ -103,6 +103,7 @@ import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
 import com.itos.coui.textfield.UnderlinedTextField
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarButton
 import com.itos.coui.topappbar.TopAppBarSurface
@@ -131,7 +132,9 @@ class LibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            // 关闭 AppTheme 的整窗录制层：页面自己用 PageBlur + bodyBackdrop 录制正文，
+            // 避免内外两层全屏采样叠加导致页面录制层录不到内容、模糊材质退化。
+            AppTheme(menuBackdrop = false) {
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 val colors = CouiTheme.colorScheme
@@ -193,6 +196,7 @@ class LibraryActivity : ComponentActivity() {
                     detail = entry
                 }
 
+                ProvideCouiMenuBackdrop(backdrop = bodyBackdrop) {
                 // 正文层负责录制真实不透明采样源；顶栏、搜索框、ChipTab 作为后绘制的浮层消费它，
                 // 避免把浮层录进自己的采样源（自采样会在部分机型出现黑块/闪退）。
                 Box(Modifier.fillMaxSize().background(colors.background)) {
@@ -297,6 +301,7 @@ class LibraryActivity : ComponentActivity() {
                         }
                     },
                 )
+                }
             }
         }
     }
