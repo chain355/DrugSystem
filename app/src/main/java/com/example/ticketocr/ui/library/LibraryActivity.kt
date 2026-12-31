@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +43,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,9 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
@@ -82,6 +90,8 @@ import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
 import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.chip.ChipTabRow
+import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.effect.couiGlassPanel
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
@@ -92,6 +102,7 @@ import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.search.SearchBar
 import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.segmentbutton.SegmentedControl
+import com.itos.coui.shape.CouiShape
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
@@ -346,21 +357,38 @@ private fun LibraryHeader(
     val colors = CouiTheme.colorScheme
     val dark = CouiTheme.isDark
     val searchState = rememberCouiSearchBarState(true)
+    val glassRenderer = remember {
+        if (Build.VERSION.SDK_INT >= 34) {
+            runCatching { CouiFloatingRenderer.standalone() }.getOrNull()
+        } else {
+            null
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         // 与设置页/详情页相同：顶层无显式 backdrop，读取 Scaffold 自动录制的正文源。
         AppTopBar(title = "查资料", onBack = onBack, useScaffoldBackdrop = true)
-        SearchBar(
-            state = searchState,
-            query = query,
-            onQueryChange = onQueryChange,
-            onExpandedChange = { expanded ->
-                if (!expanded) onCancel()
-            },
-            placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
-            cancelText = "取消",
-            clearDescription = "清空",
-            onSearch = { onSearch() },
-        )
+        if (Build.VERSION.SDK_INT >= 34 && glassRenderer != null) {
+            GlassSearchBar(
+                query = query,
+                onQueryChange = onQueryChange,
+                onSearch = onSearch,
+                placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
+                renderer = glassRenderer,
+            )
+        } else {
+            SearchBar(
+                state = searchState,
+                query = query,
+                onQueryChange = onQueryChange,
+                onExpandedChange = { expanded ->
+                    if (!expanded) onCancel()
+                },
+                placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
+                cancelText = "取消",
+                clearDescription = "清空",
+                onSearch = { onSearch() },
+            )
+        }
         if (showTabs) {
             if (Build.VERSION.SDK_INT >= 34) {
                 ChipTabRow(
@@ -388,6 +416,91 @@ private fun LibraryHeader(
                             label = { Text(label) },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 搜索栏胶囊底板。
+ *
+ * COUI 17.0.3 的 SearchBar 虽然走 couiFloatingPair，但其 themedMaterial 的 blurRadius 为 0，
+ * 只会染色而不会真正模糊背后的正文。这里直接用 COUI 原生 couiGlassPanel（默认 blurRadius 120）
+ * 承接 Scaffold 正文源，内部的搜索输入框保持透明，避免再叠一层会盖住模糊层的原生材质。
+ */
+@Composable
+private fun GlassSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    placeholder: String,
+    renderer: CouiFloatingRenderer,
+) {
+    val colors = CouiTheme.colorScheme
+    val dark = CouiTheme.isDark
+    val capsuleShape = remember { CouiShape(20.dp, 2f) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(40.dp)
+                .couiGlassPanel(
+                    renderer = renderer,
+                    dark = dark,
+                    shape = capsuleShape,
+                )
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_search),
+                contentDescription = "搜索",
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 15.sp,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onQueryChange("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CouiIcons.Filled.Close,
+                        contentDescription = "清空",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
