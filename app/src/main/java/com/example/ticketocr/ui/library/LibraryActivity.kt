@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,7 +48,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,9 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,35 +74,27 @@ import com.example.ticketocr.library.LibraryResult
 import com.example.ticketocr.library.LibrarySection
 import com.example.ticketocr.library.LibrarySub
 import com.example.ticketocr.ui.components.AppTopBar
-import com.example.ticketocr.ui.components.capturePageBlur
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
-import com.example.ticketocr.ui.components.rememberPageBlur
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
-import com.itos.coui.backdrop.CouiBackdrop
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.chip.CouiChipTabItem
 import com.itos.coui.chip.ChipTabRow
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu as CouiMenu
-import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.search.SearchBar
 import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
 import com.itos.coui.textfield.UnderlinedTextField
-import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.topappbar.TopAppBarButton
-import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,31 +120,13 @@ class LibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            // 关闭 AppTheme 的整窗录制层：页面自己用 PageBlur + bodyBackdrop 录制正文，
-            // 避免内外两层全屏采样叠加导致页面录制层录不到内容、模糊材质退化。
-            AppTheme(menuBackdrop = false) {
+            AppTheme {
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 val colors = CouiTheme.colorScheme
-                // 正文录制层与 COUI 采样源分开：PageBlur 录页面内容，bodyBackdrop 从
-                // PageBlur 取层；再挂到不显示内容的整屏兄弟节点上，供顶栏/搜索框/ChipTab 消费。
-                val pageBlur = rememberPageBlur()
-                val bodyBackdrop = rememberCouiBackdrop(drawSource = {
-                    if (pageBlur.ready) drawLayer(pageBlur.layer) else drawRect(colors.background)
-                })
-                val blurReady = pageBlur.ready
-                var backdropEpoch by remember { mutableIntStateOf(0) }
-                LaunchedEffect(Unit) {
-                    // 冷启动首帧录制层可能未就绪，延迟重建一次采样节点，避免空层被缓存成黑块。
-                    kotlinx.coroutines.delay(150)
-                    backdropEpoch += 1
-                }
                 val browsePagerState = rememberPagerState(pageCount = { LIBRARY_TABS.size })
                 var browseTab by rememberSaveable { mutableIntStateOf(0) }
                 LaunchedEffect(browsePagerState.currentPage) { browseTab = browsePagerState.currentPage }
-                var headerHeightPx by remember { mutableIntStateOf(0) }
-                val density = LocalDensity.current
-                val headerHeight = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else 168.dp
                 var query by remember { mutableStateOf("") }
                 var sheetVisible by remember { mutableStateOf(false) }
                 var detail by remember { mutableStateOf<LibraryEntry?>(null) }
@@ -196,71 +166,60 @@ class LibraryActivity : ComponentActivity() {
                     detail = entry
                 }
 
-                ProvideCouiMenuBackdrop(backdrop = bodyBackdrop) {
-                // 正文层负责录制真实不透明采样源；顶栏、搜索框、ChipTab 作为后绘制的浮层消费它，
-                // 避免把浮层录进自己的采样源（自采样会在部分机型出现黑块/闪退）。
-                Box(Modifier.fillMaxSize().background(colors.background)) {
-                    // 采样源节点：不承载可见内容，只负责把 PageBlur 录到的正文写入 COUI 源。
-                    key(blurReady, backdropEpoch) {
-                        Box(Modifier.matchParentSize().couiBackdrop(bodyBackdrop))
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .capturePageBlur(pageBlur)
-                            .background(colors.background),
-                    ) {
-                        when {
-                            submitted.isBlank() -> if (browseLoaded) {
-                                BrowsePager(
-                                    entries = browse,
-                                    pagerState = browsePagerState,
-                                    topInset = headerHeight,
-                                    onOpenDetail = openDetail,
-                                    onAdd = { sheetVisible = true },
-                                )
-                            } else {
-                                LibraryLoading(Modifier.fillMaxSize().padding(top = headerHeight))
-                            }
-                            result.isEmpty -> NoResult(
-                                Modifier.fillMaxSize().padding(top = headerHeight),
-                                submitted,
-                                onAdd = { sheetVisible = true },
-                            )
-                            else -> ResultList(
-                                result = result,
-                                modifier = Modifier.fillMaxSize().padding(top = headerHeight),
+                // 使用 COUI 原生 Scaffold：由 Scaffold 自动录制正文源，
+                // 顶栏（AppTopBar，useScaffoldBackdrop = true）、搜索框和 ChipTab 都直接消费该源，
+                // 与设置页/详情页同一套原生渐变模糊和搜索栏模糊材质路径。
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = colors.background,
+                    topBar = {
+                        LibraryHeader(
+                            query = query,
+                            onQueryChange = { query = it },
+                            onCancel = { finish() },
+                            onSearch = { submitted = query.trim() },
+                            onBack = {
+                                if (submitted.isNotBlank()) {
+                                    submitted = ""
+                                    query = ""
+                                } else {
+                                    finish()
+                                }
+                            },
+                            showTabs = submitted.isBlank(),
+                            selectedTabIndex = browseTab,
+                            onTabSelected = { index ->
+                                browseTab = index
+                                scope.launch { browsePagerState.animateScrollToPage(index) }
+                            },
+                        )
+                    },
+                ) { innerPadding ->
+                    val topInset = innerPadding.calculateTopPadding()
+                    when {
+                        submitted.isBlank() -> if (browseLoaded) {
+                            BrowsePager(
+                                entries = browse,
+                                pagerState = browsePagerState,
+                                topInset = topInset,
                                 onOpenDetail = openDetail,
                                 onAdd = { sheetVisible = true },
                             )
+                        } else {
+                            LibraryLoading(Modifier.fillMaxSize().padding(top = topInset))
                         }
+                        result.isEmpty -> NoResult(
+                            Modifier.fillMaxSize().padding(top = topInset),
+                            submitted,
+                            onAdd = { sheetVisible = true },
+                        )
+                        else -> ResultList(
+                            result = result,
+                            modifier = Modifier.fillMaxSize().padding(top = topInset),
+                            onOpenDetail = openDetail,
+                            onAdd = { sheetVisible = true },
+                        )
                     }
-
-                    LibraryHeader(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { headerHeightPx = it.height },
-                        backdrop = bodyBackdrop,
-                        fadeHeight = headerHeight + 12.dp,
-                        query = query,
-                        onQueryChange = { query = it },
-                        onCancel = { finish() },
-                        onSearch = { submitted = query.trim() },
-                        onBack = {
-                            if (submitted.isNotBlank()) {
-                                submitted = ""
-                                query = ""
-                            } else {
-                                finish()
-                            }
-                        },
-                        showTabs = submitted.isBlank(),
-                        selectedTabIndex = browseTab,
-                        onTabSelected = { index ->
-                            browseTab = index
-                            scope.launch { browsePagerState.animateScrollToPage(index) }
-                        },
-                    )
                 }
 
                 DetailOverlay(
@@ -301,7 +260,6 @@ class LibraryActivity : ComponentActivity() {
                         }
                     },
                 )
-                }
             }
         }
     }
@@ -376,9 +334,6 @@ private fun BrowsePager(
  */
 @Composable
 private fun LibraryHeader(
-    modifier: Modifier,
-    backdrop: CouiBackdrop,
-    fadeHeight: Dp,
     query: String,
     onQueryChange: (String) -> Unit,
     onCancel: () -> Unit,
@@ -391,84 +346,47 @@ private fun LibraryHeader(
     val colors = CouiTheme.colorScheme
     val dark = CouiTheme.isDark
     val searchState = rememberCouiSearchBarState(true)
-    Box(modifier) {
-        TopAppBarSurface(
-            modifier = Modifier.matchParentSize(),
-            backdrop = backdrop,
-            fadeHeight = fadeHeight,
-            dark = dark,
-        ) {}
-        Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    TopAppBarButton(onClick = onBack, backdrop = backdrop) {
-                        Icon(
-                            imageVector = CouiIcons.Filled.Back,
-                            contentDescription = "返回",
-                            tint = colors.onSurface,
-                        )
-                    }
-                } else {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = CouiIcons.Filled.Back,
-                            contentDescription = "返回",
-                            tint = colors.onSurface,
-                        )
-                    }
-                }
-                Text(
-                    text = "查资料",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    modifier = Modifier.padding(start = 4.dp),
+    Column(Modifier.fillMaxWidth()) {
+        // 与设置页/详情页相同：顶层无显式 backdrop，读取 Scaffold 自动录制的正文源。
+        AppTopBar(title = "查资料", onBack = onBack, useScaffoldBackdrop = true)
+        SearchBar(
+            state = searchState,
+            query = query,
+            onQueryChange = onQueryChange,
+            onExpandedChange = { expanded ->
+                if (!expanded) onCancel()
+            },
+            placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
+            cancelText = "取消",
+            clearDescription = "清空",
+            onSearch = { onSearch() },
+        )
+        if (showTabs) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                ChipTabRow(
+                    items = LIBRARY_TABS.map { (kind, label) -> CouiChipTabItem(key = kind, label = label) },
+                    selectedKey = LIBRARY_TABS[selectedTabIndex.coerceIn(0, LIBRARY_TABS.lastIndex)].first,
+                    onSelectedKeyChange = { key ->
+                        val index = LIBRARY_TABS.indexOfFirst { it.first == key }
+                        if (index >= 0 && index != selectedTabIndex) onTabSelected(index)
+                    },
+                    dark = dark,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-            }
-            SearchBar(
-                state = searchState,
-                query = query,
-                onQueryChange = onQueryChange,
-                onExpandedChange = { expanded ->
-                    if (!expanded) onCancel()
-                },
-                placeholder = "搜索中药 / 方剂 / 穴位 / 经络",
-                cancelText = "取消",
-                clearDescription = "清空",
-                backdrop = backdrop,
-                onSearch = { onSearch() },
-            )
-            if (showTabs) {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    ChipTabRow(
-                        items = LIBRARY_TABS.map { (kind, label) -> CouiChipTabItem(key = kind, label = label) },
-                        selectedKey = LIBRARY_TABS[selectedTabIndex.coerceIn(0, LIBRARY_TABS.lastIndex)].first,
-                        onSelectedKeyChange = { key ->
-                            val index = LIBRARY_TABS.indexOfFirst { it.first == key }
-                            if (index >= 0 && index != selectedTabIndex) onTabSelected(index)
-                        },
-                        backdrop = backdrop,
-                        dark = dark,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                } else {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LIBRARY_TABS.forEachIndexed { index, (_, label) ->
-                            FilterChip(
-                                selected = index == selectedTabIndex,
-                                onClick = { onTabSelected(index) },
-                                label = { Text(label) },
-                            )
-                        }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LIBRARY_TABS.forEachIndexed { index, (_, label) ->
+                        FilterChip(
+                            selected = index == selectedTabIndex,
+                            onClick = { onTabSelected(index) },
+                            label = { Text(label) },
+                        )
                     }
                 }
             }
