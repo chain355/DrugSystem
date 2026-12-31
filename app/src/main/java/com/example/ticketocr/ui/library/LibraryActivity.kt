@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,9 +78,11 @@ import com.example.ticketocr.library.LibraryResult
 import com.example.ticketocr.library.LibrarySection
 import com.example.ticketocr.library.LibrarySub
 import com.example.ticketocr.ui.components.AppTopBar
+import com.example.ticketocr.ui.components.capturePageBlur
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
+import com.example.ticketocr.ui.components.rememberPageBlur
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
@@ -131,7 +135,19 @@ class LibraryActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 val colors = CouiTheme.colorScheme
-                val bodyBackdrop = rememberCouiBackdrop(parent = null, diagnosticName = "library_body")
+                // 正文录制层与 COUI 采样源分开：PageBlur 录页面内容，bodyBackdrop 从
+                // PageBlur 取层；再挂到不显示内容的整屏兄弟节点上，供顶栏/搜索框/ChipTab 消费。
+                val pageBlur = rememberPageBlur()
+                val bodyBackdrop = rememberCouiBackdrop(drawSource = {
+                    if (pageBlur.ready) drawLayer(pageBlur.layer) else drawRect(colors.background)
+                })
+                val blurReady = pageBlur.ready
+                var backdropEpoch by remember { mutableIntStateOf(0) }
+                LaunchedEffect(Unit) {
+                    // 冷启动首帧录制层可能未就绪，延迟重建一次采样节点，避免空层被缓存成黑块。
+                    kotlinx.coroutines.delay(150)
+                    backdropEpoch += 1
+                }
                 val browsePagerState = rememberPagerState(pageCount = { LIBRARY_TABS.size })
                 var browseTab by rememberSaveable { mutableIntStateOf(0) }
                 LaunchedEffect(browsePagerState.currentPage) { browseTab = browsePagerState.currentPage }
@@ -180,10 +196,14 @@ class LibraryActivity : ComponentActivity() {
                 // 正文层负责录制真实不透明采样源；顶栏、搜索框、ChipTab 作为后绘制的浮层消费它，
                 // 避免把浮层录进自己的采样源（自采样会在部分机型出现黑块/闪退）。
                 Box(Modifier.fillMaxSize().background(colors.background)) {
+                    // 采样源节点：不承载可见内容，只负责把 PageBlur 录到的正文写入 COUI 源。
+                    key(blurReady, backdropEpoch) {
+                        Box(Modifier.matchParentSize().couiBackdrop(bodyBackdrop))
+                    }
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .couiBackdrop(bodyBackdrop)
+                            .capturePageBlur(pageBlur)
                             .background(colors.background),
                     ) {
                         when {
