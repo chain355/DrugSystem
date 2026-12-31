@@ -50,8 +50,11 @@ import coil.compose.AsyncImage
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanMode
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.scan.ScanRecognizer
 import com.example.ticketocr.ui.components.AppTopBar
+import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.inventory.SellInventorySheet
@@ -92,6 +95,9 @@ class GalleryActivity : ComponentActivity() {
 
     /** 识别已完成、但销库存面板还开着：等用户关掉面板再进结果页，别把人从面板里拽走。 */
     private var pendingSessionId by mutableStateOf<String?>(null)
+
+    /** 缺少本地离线模型时的确认下载弹窗。 */
+    private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
 
     /** 相册多选追加补图。 */
     private val pickLauncher = registerForActivityResult(
@@ -192,6 +198,17 @@ class GalleryActivity : ComponentActivity() {
                     RecognizeLoadingPanel(progress = recognizeProgress, stage = stage)
                 }
 
+                if (modelDialogMissing.isNotEmpty()) {
+                    ModelDownloadDialog(
+                        missing = modelDialogMissing,
+                        onDismiss = { modelDialogMissing = emptyList() },
+                        onDownloaded = {
+                            modelDialogMissing = emptyList()
+                            startRecognize()
+                        },
+                    )
+                }
+
                 // 销库存面板放在加载弹窗之后组合，窗口层级在上面；追溯码专属。
                 if (mode == ScanMode.BARCODE) {
                     SellInventorySheet(
@@ -242,6 +259,11 @@ class GalleryActivity : ComponentActivity() {
     private fun startRecognize() {
         if (paths.isEmpty()) {
             Toast.makeText(this, "请先拍摄或选择照片", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            modelDialogMissing = missing
             return
         }
         val app = application as TicketOcrApp

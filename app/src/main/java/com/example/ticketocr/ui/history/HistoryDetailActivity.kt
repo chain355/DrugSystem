@@ -14,6 +14,8 @@ import com.example.ticketocr.data.TicketRecord
 import com.example.ticketocr.export.DocxExporter
 import com.example.ticketocr.export.TicketTxtExporter
 import com.example.ticketocr.inventory.InventoryImporter
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.ui.result.MatrixSupport
 import com.example.ticketocr.ui.result.RecognizeCoordinator
 import com.example.ticketocr.ui.result.RecognizeLoadingPanel
@@ -25,6 +27,7 @@ import com.example.ticketocr.ui.result.deleteTableImage
 import com.example.ticketocr.ui.result.TicketResultScreen
 import com.example.ticketocr.ui.components.ImportResultDialog
 import com.example.ticketocr.ui.components.InventoryCompanyDialog
+import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
 import kotlinx.coroutines.launch
@@ -46,6 +49,8 @@ class HistoryDetailActivity : ComponentActivity() {
     private var importOutcome by mutableStateOf<InventoryImporter.Outcome?>(null)
     // 导入前待确认的未收录企业；非空时展示确认弹窗。
     private var pendingImport by mutableStateOf<PendingImport?>(null)
+    private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
+    private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
 
     private data class PendingImport(
         val record: TicketRecord,
@@ -173,6 +178,21 @@ class HistoryDetailActivity : ComponentActivity() {
                         onDismiss = { importOutcome = null },
                     )
                 }
+                if (modelDialogMissing.isNotEmpty()) {
+                    ModelDownloadDialog(
+                        missing = modelDialogMissing,
+                        onDismiss = {
+                            modelDialogMissing = emptyList()
+                            pendingModelAction = null
+                        },
+                        onDownloaded = {
+                            modelDialogMissing = emptyList()
+                            val action = pendingModelAction
+                            pendingModelAction = null
+                            action?.invoke()
+                        },
+                    )
+                }
             }
         }
     }
@@ -224,6 +244,12 @@ class HistoryDetailActivity : ComponentActivity() {
         val current = record ?: return
         val paths = current.imagePaths
         if (paths.isEmpty()) return
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { refresh() }
+            modelDialogMissing = missing
+            return
+        }
         val oldMatrix = matrix
         loading = RecognizeLoading(0, "")
         lifecycleScope.launch {

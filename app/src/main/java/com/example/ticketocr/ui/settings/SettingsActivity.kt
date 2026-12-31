@@ -1,6 +1,8 @@
 package com.example.ticketocr.ui.settings
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelDownloader
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.settings.AppSettings
 import com.example.ticketocr.settings.BackupManager
 import com.example.ticketocr.settings.RecentsHider
@@ -126,6 +132,9 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
     var backupBusy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<StorageConfirm?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var modelReady by remember { mutableStateOf(ModelStore.readyIds(context)) }
+    val modelProgress = remember { mutableStateMapOf<String, Int>() }
+    var downloadingModelId by remember { mutableStateOf<String?>(null) }
 
     fun toast(text: String) {
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
@@ -144,6 +153,7 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
     }
 
     LaunchedEffect(Unit) {
+        modelReady = withContext(Dispatchers.IO) { ModelStore.readyIds(context) }
         runCatching { loadStats() }
     }
 
@@ -224,6 +234,28 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
             } finally {
                 backupBusy = false
                 backupLock.set(false)
+            }
+        }
+    }
+
+    fun downloadModel(model: AppModel) {
+        if (downloadingModelId != null) return
+        downloadingModelId = model.id
+        modelProgress[model.id] = 0
+        scope.launch {
+            val main = Handler(Looper.getMainLooper())
+            val result = runCatching {
+                ModelDownloader.download(context, model) { p, _, _ ->
+                    main.post { if (model.id in modelProgress) modelProgress[model.id] = p }
+                }
+            }
+            downloadingModelId = null
+            modelProgress.remove(model.id)
+            result.onSuccess {
+                modelReady = modelReady + model.id
+                toast("已下载：${model.title}")
+            }.onFailure {
+                toast("下载失败：${it.message ?: "未知错误"}")
             }
         }
     }
@@ -436,6 +468,19 @@ internal fun SettingsScreen(onBack: (() -> Unit)? = null, embedded: Boolean = fa
                 CouiDivider()
                 ExportLogRow(onPick = { requestExport(it) })
             }
+
+            CouiGroup(title = "模型下载") {
+                ModelStore.ALL.forEachIndexed { index, model ->
+                    if (index > 0) CouiDivider()
+                    ModelDownloadRow(
+                        model = model,
+                        ready = model.id in modelReady,
+                        progress = modelProgress[model.id],
+                        enabled = downloadingModelId == null,
+                        onDownload = { downloadModel(model) },
+                    )
+                }
+            }
         }
     }
 
@@ -620,6 +665,60 @@ private fun DataActionRow(
         title = { CouiText(text = title, kind = CouiTextKind.ItemTitle, color = pageColors.title) },
         summary = { CouiText(text = summary, kind = CouiTextKind.ItemSummary, color = pageColors.summary) },
         trailing = trailing,
+    )
+}
+
+@Composable
+private fun ModelDownloadRow(
+    model: AppModel,
+    ready: Boolean,
+    progress: Int?,
+    enabled: Boolean,
+    onDownload: () -> Unit,
+) {
+    val pageColors = CouiPageDefaults.themeColors()
+    CouiItem(
+        onClick = null,
+        icon = {
+            Icon(
+                imageVector = CouiIcons.Filled.CloudData,
+                contentDescription = null,
+                tint = pageColors.title,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        title = { CouiText(text = model.title, kind = CouiTextKind.ItemTitle, color = pageColors.title) },
+        summary = {
+            val status = when {
+                ready -> "已下载"
+                progress != null -> "正在下载"
+                else -> model.description
+            }
+            CouiText(
+                text = "$status · ${model.sizeText}",
+                kind = CouiTextKind.ItemSummary,
+                color = pageColors.summary,
+            )
+        },
+        trailing = {
+            if (ready) {
+                CouiText(
+                    text = "已下载",
+                    kind = CouiTextKind.ItemValue,
+                    color = pageColors.summary,
+                )
+            } else {
+                CouiText(
+                    text = if (progress != null) "$progress%" else "下载",
+                    kind = CouiTextKind.ItemValue,
+                    color = pageColors.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = enabled, onClick = onDownload)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                )
+            }
+        },
     )
 }
 

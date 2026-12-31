@@ -77,6 +77,9 @@ import com.example.ticketocr.scan.BarcodeDecoder
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanMode
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelStore
+import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.CloudCredentialDialog
 import com.example.ticketocr.ui.components.GlassCircleButton
 import com.example.ticketocr.ui.components.capturePageBlur
@@ -119,6 +122,10 @@ class MainActivity : ComponentActivity() {
 
     /** 首次使用扫描功能时才请求云端模型信息；保存后继续这次扫描。 */
     private var pendingCloudMode by mutableStateOf<ScanMode?>(null)
+
+    /** 扫描类功能缺少本地模型时弹出确认下载弹窗；下载完成后继续原操作。 */
+    private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
+    private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
 
     /** 销库存半屏面板。 */
     private var showSellSheet by mutableStateOf(false)
@@ -469,11 +476,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 showTopButton = historyVisible && canScrollTop,
                                 onScrollTop = { historyScrollTopSignal++ },
-                                onOpenAlbum = {
-                                    pickAlbumLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onOpenAlbum = { requestAlbum() },
                                 onOpenSell = { showSellSheet = true },
                                 onOpenSettings = {
                                     scope.launch { pagerState.animateScrollToPage(2) }
@@ -504,6 +507,21 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 showCloudDialog = false
                                 pendingCloudMode = null
+                            },
+                        )
+                    }
+                    if (modelDialogMissing.isNotEmpty()) {
+                        ModelDownloadDialog(
+                            missing = modelDialogMissing,
+                            onDismiss = {
+                                modelDialogMissing = emptyList()
+                                pendingModelAction = null
+                            },
+                            onDownloaded = {
+                                modelDialogMissing = emptyList()
+                                val action = pendingModelAction
+                                pendingModelAction = null
+                                action?.invoke()
                             },
                         )
                     }
@@ -547,8 +565,14 @@ class MainActivity : ComponentActivity() {
         handleShortcutIntent(intent)
     }
 
-    /** 扫描类入口：未配置云端模型时先弹窗，配置完成后继续拍照。 */
+    /** 扫描类入口：先确认本地离线模型就绪，再检查云端配置，全部完成后继续拍照。 */
     private fun requestScan(mode: ScanMode) {
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { requestScan(mode) }
+            modelDialogMissing = missing
+            return
+        }
         val credential = (application as TicketOcrApp).cloudCredential
         if (!credential.has) {
             pendingCloudMode = mode
@@ -556,6 +580,19 @@ class MainActivity : ComponentActivity() {
             return
         }
         startCapture(mode)
+    }
+
+    /** 相册多选导入同样属于扫描类入口：缺少本地模型时先弹确认下载，完成后继续选图。 */
+    private fun requestAlbum() {
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { requestAlbum() }
+            modelDialogMissing = missing
+            return
+        }
+        pickAlbumLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     private fun startCapture(mode: ScanMode) {

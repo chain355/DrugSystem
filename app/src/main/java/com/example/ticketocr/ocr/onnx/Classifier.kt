@@ -3,8 +3,8 @@ package com.example.ticketocr.ocr.onnx
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import android.content.res.AssetManager
 import android.graphics.Bitmap
+import java.io.File
 
 /**
  * 文本方向分类（0° / 180°）ONNX 封装，输入 3×48×192。
@@ -12,13 +12,12 @@ import android.graphics.Bitmap
  */
 internal class Classifier(
     private val env: OrtEnvironment,
-    assets: AssetManager,
-    modelName: String,
+    modelFile: File,
 ) {
     private val session: OrtSession
 
     init {
-        val bytes = assets.open(modelName, AssetManager.ACCESS_UNKNOWN).readBytes()
+        val bytes = modelFile.readBytes()
         val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
         session = env.createSession(bytes, options)
     }

@@ -24,9 +24,12 @@ import com.example.ticketocr.data.TicketRecord
 import com.example.ticketocr.export.DocxExporter
 import com.example.ticketocr.export.TicketTxtExporter
 import com.example.ticketocr.inventory.InventoryImporter
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.ocr.Normalize
 import com.example.ticketocr.ui.components.ImportResultDialog
 import com.example.ticketocr.ui.components.InventoryCompanyDialog
+import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.CorrectionLog
@@ -53,6 +56,8 @@ class ResultActivity : ComponentActivity() {
     private var importOutcome by mutableStateOf<InventoryImporter.Outcome?>(null)
     // 导入前待确认的未收录企业；非空时展示确认弹窗。
     private var pendingImport by mutableStateOf<PendingImport?>(null)
+    private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
+    private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
 
     private data class PendingImport(
         val record: TicketRecord,
@@ -182,6 +187,24 @@ class ResultActivity : ComponentActivity() {
                             onDismiss = { importOutcome = null },
                         )
                     }
+                    if (modelDialogMissing.isNotEmpty()) {
+                        ModelDownloadDialog(
+                            missing = modelDialogMissing,
+                            onDismiss = {
+                                modelDialogMissing = emptyList()
+                                pendingModelAction = null
+                                if (state is UiState.Loading) {
+                                    state = UiState.Error("缺少离线模型，请先在设置页下载")
+                                }
+                            },
+                            onDownloaded = {
+                                modelDialogMissing = emptyList()
+                                val action = pendingModelAction
+                                pendingModelAction = null
+                                action?.invoke()
+                            },
+                        )
+                    }
             }
         }
             }
@@ -217,6 +240,12 @@ class ResultActivity : ComponentActivity() {
     private fun recognize(paths: List<String>, force: Boolean = false) {
         if (paths.isEmpty()) {
             state = UiState.Error("未收到照片")
+            return
+        }
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { recognize(paths, force) }
+            modelDialogMissing = missing
             return
         }
         val app = application as TicketOcrApp

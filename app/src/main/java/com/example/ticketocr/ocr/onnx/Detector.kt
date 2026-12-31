@@ -4,9 +4,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import com.example.ticketocr.util.OcrDebugLog
+import java.io.File
 import java.util.ArrayDeque
 import kotlin.math.ceil
 import kotlin.math.max
@@ -31,13 +31,12 @@ internal data class DetBox(
  */
 internal class Detector(
     private val env: OrtEnvironment,
-    assets: AssetManager,
-    modelName: String,
+    modelFile: File,
 ) {
     private val session: OrtSession
 
     init {
-        val bytes = assets.open(modelName, AssetManager.ACCESS_UNKNOWN).readBytes()
+        val bytes = modelFile.readBytes()
         val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
         session = env.createSession(bytes, options)
     }

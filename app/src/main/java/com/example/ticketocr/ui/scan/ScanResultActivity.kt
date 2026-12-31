@@ -61,6 +61,8 @@ import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanCode
 import com.example.ticketocr.data.ScanSession
+import com.example.ticketocr.model.AppModel
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.scan.BarcodeDecoder
 import com.example.ticketocr.scan.TraceRegionDecoder
 import com.example.ticketocr.ocr.CodeTextExtractor
@@ -72,6 +74,7 @@ import com.example.ticketocr.ui.components.TopBarOverflowButton
 import com.example.ticketocr.ui.components.ConfirmDialog
 import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.ExitConfirmDialog
+import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
@@ -120,6 +123,8 @@ class ScanResultActivity : ComponentActivity() {
     private var showExitDialog by mutableStateOf(false)
     private var pendingDeleteIndex by mutableStateOf<Int?>(null)
     private var pendingAddPhoto by mutableStateOf<Int?>(null)
+    private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
+    private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
 
     private sealed interface UiState {
         data class Loading(val progress: Int = 0, val stage: String = "") : UiState
@@ -216,6 +221,25 @@ class ScanResultActivity : ComponentActivity() {
                         onDismiss = { pendingAddPhoto = null },
                     )
                 }
+
+                if (modelDialogMissing.isNotEmpty()) {
+                    ModelDownloadDialog(
+                        missing = modelDialogMissing,
+                        onDismiss = {
+                            modelDialogMissing = emptyList()
+                            pendingModelAction = null
+                            if (state is UiState.Loading) {
+                                state = UiState.Error("缺少离线模型，请先在设置页下载")
+                            }
+                        },
+                        onDownloaded = {
+                            modelDialogMissing = emptyList()
+                            val action = pendingModelAction
+                            pendingModelAction = null
+                            action?.invoke()
+                        },
+                    )
+                }
             }
         }
     }
@@ -239,6 +263,12 @@ class ScanResultActivity : ComponentActivity() {
 
     /** 后台逐张解码提交的照片；条码失败的图再走 OCR 文本兜底，汇总去重后落盘。 */
     private fun recognize(paths: List<String>) {
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { recognize(paths) }
+            modelDialogMissing = missing
+            return
+        }
         val app = application as TicketOcrApp
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -268,6 +298,12 @@ class ScanResultActivity : ComponentActivity() {
         val current = (state as? UiState.Success) ?: return
         val paths = current.session.imagePaths
         if (paths.isEmpty()) return
+        val missing = ModelStore.missing(this)
+        if (missing.isNotEmpty()) {
+            pendingModelAction = { refresh() }
+            modelDialogMissing = missing
+            return
+        }
         val app = application as TicketOcrApp
         state = UiState.Loading(0, "正在重新识别…")
         lifecycleScope.launch {

@@ -7,6 +7,8 @@ import com.example.ticketocr.ocr.onnx.DetBox
 import com.example.ticketocr.ocr.onnx.Detector
 import com.example.ticketocr.ocr.onnx.OcrImageUtil
 import com.example.ticketocr.ocr.onnx.Recognizer
+import com.example.ticketocr.model.ModelMissingException
+import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.util.OcrDebugLog
 import ai.onnxruntime.OrtEnvironment
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +21,8 @@ import kotlin.math.min
 /**
  * RapidOCR（ONNX）Android 推理实现。
  *
- * 模型已随 APK 内置在 `assets/ocr/`，无需手动下载：
+ * 模型不随 APK 内置，首次使用前在设置页「模型下载」下载到本地私有目录
+ * `filesDir/models/ocr`（清单见 [ModelStore]），包含：
  *  - det：ch_PP-OCRv4_det_infer.onnx       文本检测
  *  - cls：ch_ppocr_mobile_v2.0_cls_infer.onnx 方向分类
  *  - rec：ch_PP-OCRv4_rec_infer.onnx       文本识别
@@ -76,22 +79,21 @@ internal class RapidOnnxPipeline(private val context: Context) {
     @Volatile
     private var loaded = false
 
-    /** 校验内置模型并加载三个 ONNX 会话。 */
+    /** 校验本地私有目录中的模型文件并加载三个 ONNX 会话。 */
     fun load() {
-        val names = assetNames()
-        val missing = REQUIRED_ASSETS.filter { it !in names }
-        if (missing.isNotEmpty()) {
-            throw IllegalStateException(
-                "OCR 模型未就位：${missing.joinToString()}（包内 assets/ocr 实际包含：" +
-                    "${names.joinToString()}）。请重新安装内置模型的应用包。"
-            )
-        }
-        detector = runCatching { Detector(env, context.assets, "$DIR/$DET_NAME") }
+        val missing = ModelStore.missing(context)
+        if (missing.isNotEmpty()) throw ModelMissingException(missing)
+        detector = runCatching { Detector(env, ModelStore.file(context, ModelStore.DET)) }
             .getOrElse { throw IllegalStateException("检测模型加载失败：${it.message}", it) }
-        classifier = runCatching { Classifier(env, context.assets, "$DIR/$CLS_NAME") }
+        classifier = runCatching { Classifier(env, ModelStore.file(context, ModelStore.CLS)) }
             .getOrElse { throw IllegalStateException("方向分类模型加载失败：${it.message}", it) }
-        recognizer = runCatching { Recognizer(env, context.assets, "$DIR/$REC_NAME", "$DIR/$KEYS_NAME") }
-            .getOrElse { throw IllegalStateException("识别模型加载失败：${it.message}", it) }
+        recognizer = runCatching {
+            Recognizer(
+                env,
+                ModelStore.file(context, ModelStore.REC),
+                ModelStore.file(context, ModelStore.KEYS),
+            )
+        }.getOrElse { throw IllegalStateException("识别模型加载失败：${it.message}", it) }
         loaded = true
     }
 
@@ -599,12 +601,6 @@ internal class RapidOnnxPipeline(private val context: Context) {
         floatArrayOf(box.left.toFloat(), box.bottom.toFloat()),
     )
 
-    /** 列出 assets/ocr 目录下的文件名（不依赖流 available()，避免压缩流误判）。 */
-    private fun assetNames(): Set<String> {
-        val names: Set<String>? = runCatching { context.assets.list("ocr")?.toSet() }.getOrNull()
-        return names.orEmpty()
-    }
-
     private data class RowItem(
         val top: Int,
         val left: Int,
@@ -614,12 +610,6 @@ internal class RapidOnnxPipeline(private val context: Context) {
     )
 
     companion object {
-        private const val DIR = "ocr"
-        private const val DET_NAME = "ch_PP-OCRv4_det_infer.onnx"
-        private const val CLS_NAME = "ch_ppocr_mobile_v2.0_cls_infer.onnx"
-        private const val REC_NAME = "ch_PP-OCRv4_rec_infer.onnx"
-        private const val KEYS_NAME = "ppocr_keys_v1.txt"
-
         private const val TRACE_DETECT_SIDE = 2000
         /** 单个标签局部放大补识别的目标宽度与最大轮数（每轮约 0.5–1s）。 */
         private const val TRACE_ZOOM_WIDTH = 1800f
@@ -632,6 +622,5 @@ internal class RapidOnnxPipeline(private val context: Context) {
         private const val MIN_ROW_H = 16
         private const val MAX_ROW_H = 120
 
-        private val REQUIRED_ASSETS = listOf(DET_NAME, CLS_NAME, REC_NAME, KEYS_NAME)
     }
 }

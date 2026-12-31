@@ -43,9 +43,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,8 @@ import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.AnimUtil
+import com.itos.coui.chip.CouiChipTabItem
+import com.itos.coui.chip.ChipTabRow
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
@@ -113,6 +117,15 @@ class LibraryActivity : ComponentActivity() {
                 var detail by remember { mutableStateOf<LibraryEntry?>(null) }
                 var editTarget by remember { mutableStateOf<LibraryEntry?>(null) }
                 var editVisible by remember { mutableStateOf(false) }
+                // 未提交搜索词时的首屏：全量主条目按搜索次数从高到低展示，由 ChipTab 分类切换。
+                var browse by remember { mutableStateOf<List<LibraryEntry>>(emptyList()) }
+                var browseLoaded by remember { mutableStateOf(false) }
+                var browseRevision by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(browseRevision) {
+                    browse = LibraryRepository.all(context).filter { it.parentTitle.isBlank() }
+                    browseLoaded = true
+                }
 
                 // 提交新关键词：先清掉上一条详情，再按最新结果检索；仅命中一条时直达详情卡。
                 LaunchedEffect(submitted) {
@@ -123,6 +136,7 @@ class LibraryActivity : ComponentActivity() {
                     if (submitted.isNotBlank() && flat.size == 1) {
                         val entry = flat.first()
                         LibraryRepository.recordView(context, entry)
+                        browseRevision++
                         detail = entry
                     }
                 }
@@ -150,16 +164,30 @@ class LibraryActivity : ComponentActivity() {
                         onSearch = { submitted = query.trim() },
                     )
 
+                    val openDetail: (LibraryEntry) -> Unit = { entry ->
+                        scope.launch {
+                            LibraryRepository.recordView(context, entry)
+                            browseRevision++
+                        }
+                        detail = entry
+                    }
+
                     when {
-                        submitted.isBlank() -> EmptyState(Modifier.weight(1f), onAdd = { sheetVisible = true })
+                        submitted.isBlank() -> if (browseLoaded) {
+                            BrowseList(
+                                entries = browse,
+                                modifier = Modifier.weight(1f),
+                                onOpenDetail = openDetail,
+                                onAdd = { sheetVisible = true },
+                            )
+                        } else {
+                            LibraryLoading(Modifier.weight(1f))
+                        }
                         result.isEmpty -> NoResult(Modifier.weight(1f), submitted, onAdd = { sheetVisible = true })
                         else -> ResultList(
                             result = result,
                             modifier = Modifier.weight(1f),
-                            onOpenDetail = { entry ->
-                                scope.launch { LibraryRepository.recordView(context, entry) }
-                                detail = entry
-                            },
+                            onOpenDetail = openDetail,
                             onAdd = { sheetVisible = true },
                         )
                     }
@@ -214,23 +242,66 @@ class LibraryActivity : ComponentActivity() {
 }
 
 @Composable
-private fun EmptyState(modifier: Modifier, onAdd: () -> Unit) {
+private fun LibraryLoading(modifier: Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text("正在加载资料…", fontSize = 13.sp, color = CouiTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * 首屏资料列表：ChipTab 切换中药 / 方剂 / 穴位，当前分类内按搜索次数从高到低排序。
+ * 搜索次数相同时按标题稳定排序，避免每次进入顺序漂移。
+ */
+@Composable
+private fun BrowseList(
+    entries: List<LibraryEntry>,
+    modifier: Modifier,
+    onOpenDetail: (LibraryEntry) -> Unit,
+    onAdd: () -> Unit,
+) {
     val colors = CouiTheme.colorScheme
+    val tabs = listOf(
+        LibraryEntry.KIND_HERB to "中药",
+        LibraryEntry.KIND_FORMULA to "方剂",
+        LibraryEntry.KIND_POINT to "穴位",
+    )
+    var selectedKey by rememberSaveable { mutableStateOf(LibraryEntry.KIND_HERB) }
+    val sorted = remember(entries, selectedKey) {
+        entries.filter { it.kind == selectedKey }
+            .sortedWith(compareByDescending<LibraryEntry> { it.frequency }.thenBy { it.title })
+    }
     Column(
-        modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier
+            .fillMaxWidth()
+            .background(colors.background),
     ) {
-        Text("内置中药 · 方剂 · 穴位资料库", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-        Text("输入名称、方剂或经络名即可检索", fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-        SecondaryCapsuleButton(
-            text = "添加中药 / 方剂 / 穴位",
-            onClick = onAdd,
-            modifier = Modifier
-                .padding(top = 20.dp)
-                .padding(horizontal = 16.dp)
-                .fillMaxWidth(),
+        ChipTabRow(
+            items = tabs.map { (key, label) -> CouiChipTabItem(key = key, label = label) },
+            selectedKey = selectedKey,
+            onSelectedKeyChange = { key -> selectedKey = key as? String ?: LibraryEntry.KIND_HERB },
+            backdrop = rememberAppBackdrop(),
+            dark = CouiTheme.isDark,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(sorted, key = { "${it.kind}-${it.title}-${it.parentTitle}" }) { entry ->
+                LibraryRow(
+                    entry = entry,
+                    onClick = { onOpenDetail(entry) },
+                    showDivider = entry !== sorted.last(),
+                )
+            }
+            item(key = "add_entry") {
+                SecondaryCapsuleButton(
+                    text = "录入新条目",
+                    onClick = onAdd,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp),
+                )
+            }
+        }
     }
 }
 

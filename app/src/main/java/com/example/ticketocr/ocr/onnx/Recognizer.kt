@@ -4,8 +4,8 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
-import android.content.res.AssetManager
 import android.graphics.Bitmap
+import java.io.File
 import com.example.ticketocr.util.OcrDebugLog
 import kotlin.math.ceil
 import kotlin.math.min
@@ -18,20 +18,18 @@ import kotlin.math.min
  */
 internal class Recognizer(
     private val env: OrtEnvironment,
-    assets: AssetManager,
-    modelName: String,
-    keysName: String,
+    modelFile: File,
+    keysFile: File,
 ) {
     private val session: OrtSession
     private val labels: List<String>
 
     init {
-        val bytes = assets.open(modelName, AssetManager.ACCESS_UNKNOWN).readBytes()
+        val bytes = modelFile.readBytes()
         val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
         session = env.createSession(bytes, options)
 
-        val fileChars = assets.open(keysName, AssetManager.ACCESS_UNKNOWN)
-            .bufferedReader().use { it.readLines() }
+        val fileChars = keysFile.bufferedReader().use { it.readLines() }
         val labels = ArrayList<String>(fileChars.size + 2)
         labels.add(BLANK) // index 0
         labels.addAll(fileChars)

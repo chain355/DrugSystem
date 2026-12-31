@@ -20,7 +20,8 @@ import java.util.zip.ZipOutputStream
  * 数据备份与导入：
  *  - 备份范围：库存系统（库存明细.json / 进货销售流水.json）+ 资料系统（library_pref 快照）；
  *  - 目录：/sdcard/000/AppData/Backup/青柴药库/（旧版“青柴仓库”目录首次备份时自动迁移）；
- *  - 每天首次启动自动备份一次，并清理 15 天前的备份。
+ *  - 每天首次启动自动备份一次，并清理 15 天前的备份；
+ *  - 离线模型保存在 filesDir/models，不计入备份范围（只打包上面列出的业务数据）。
  */
 object BackupManager {
 
