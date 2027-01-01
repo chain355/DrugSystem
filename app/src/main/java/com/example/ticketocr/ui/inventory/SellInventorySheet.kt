@@ -64,7 +64,7 @@ import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
+import com.example.ticketocr.ui.components.SheetGlassBox
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.couiGlassPanel
 import com.itos.coui.shape.CouiShape
@@ -259,18 +259,20 @@ fun SellInventorySheet(
             Text("销库存", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         },
     ) {
-        // 面板局部采样源挂在正文容器上，只录制正文、不铺底色，保留 CouiBottomSheet 原生表面模糊材质。
-        // 已销售卡和底部按钮是正文容器外的兄弟节点，消费同一份面板源，既采面板自身又不自采样。
+        // Sheet 原生表面材质照常透出；局部采样层只给浮层按钮/已销售卡/菜单消费，隐藏预览不盖回面板。
+        val sheetBackground = CouiDialogDefaults.themeColors(dark).surface
         val glassRenderer = remember {
             if (Build.VERSION.SDK_INT >= 34) {
                 runCatching { CouiFloatingRenderer.standalone() }.getOrNull()
             } else null
         }
         val soldShape = remember { CouiShape(14.dp, 2f) }
-        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
-        // 固定高度：sheet 内容槽按 wrap 测量，内部 weight 列表必须有界，否则列表高度会塌成 0。
-        Box(Modifier.fillMaxWidth().height(620.dp)) {
-            Box(Modifier.matchParentSize().then(sheetSource)) {
+        SheetGlassBox(
+            background = sheetBackground,
+            // 固定高度：sheet 内容槽按 wrap 测量，内部 weight 列表必须有界，否则列表高度会塌成 0。
+            modifier = Modifier.fillMaxWidth().height(620.dp),
+        ) { sheetContentModifier, sheetBackdrop ->
+            Box(sheetContentModifier) {
             Column(Modifier.fillMaxSize()) {
             // 搜索栏固定在面板顶部，不随下方结果滚动；复用历史页搜索栏展开态组件。
             val searchState = rememberCouiSearchBarState(true)
@@ -559,7 +561,6 @@ fun SellInventorySheet(
                     )
                 }
             }
-        }
         }
     }
     // 自定义数量

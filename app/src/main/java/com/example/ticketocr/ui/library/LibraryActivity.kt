@@ -109,7 +109,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
+import com.example.ticketocr.ui.components.SheetGlassBox
+import com.itos.coui.dialog.CouiDialogDefaults
 
 private val LIBRARY_TABS = listOf(
     LibraryEntry.KIND_HERB to "中药",
@@ -807,11 +808,12 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
         },
         trailingButton = null,
     ) {
-        // 正文容器挂 Sheet 局部采样源，只录制正文、不铺底色，保留 Sheet 原生表面模糊材质；
-        // 菜单与底部按钮分别通过局部源和兄弟浮层消费面板正文。
-        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
-        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-        Box(Modifier.matchParentSize().then(sheetSource)) {
+        // Sheet 原生表面材质照常透出；局部采样层只给菜单与底部按钮消费，隐藏预览不盖回面板。
+        SheetGlassBox(
+            background = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+        ) { sheetContentModifier, sheetBackdrop ->
+        Box(sheetContentModifier) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -912,7 +914,6 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
             }, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
         }
         }
-        }
     }
 }
 
@@ -974,10 +975,12 @@ private fun EditEntrySheet(
         },
         trailingButton = null,
     ) {
-        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
-        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
-        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-        Box(Modifier.matchParentSize().then(sheetSource)) {
+        // Sheet 原生表面材质照常透出；局部采样层只给底部按钮消费，隐藏预览不盖回面板。
+        SheetGlassBox(
+            background = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+        ) { sheetContentModifier, sheetBackdrop ->
+        Box(sheetContentModifier) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1019,7 +1022,6 @@ private fun EditEntrySheet(
                 val target = entry ?: return@PrimaryCapsuleButton
                 onConfirm(target, text, images)
             }, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
-        }
         }
         }
         }

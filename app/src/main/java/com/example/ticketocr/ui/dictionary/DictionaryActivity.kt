@@ -69,7 +69,7 @@ import com.example.ticketocr.ui.components.ConfirmDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.StickyHeaderBackground
 import com.example.ticketocr.ui.components.rememberAppBackdrop
-import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
+import com.example.ticketocr.ui.components.SheetGlassBox
 import com.example.ticketocr.ui.components.trimQtyText
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
@@ -665,10 +665,12 @@ private fun DrugEditSheet(
             Text("编辑药品", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         },
     ) {
-        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
-        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
-        Box(Modifier.fillMaxWidth().height(560.dp)) {
-            Box(Modifier.matchParentSize().then(sheetSource)) {
+        // Sheet 原生表面材质照常透出；局部采样层只给底部按钮消费，隐藏预览不盖回面板。
+        SheetGlassBox(
+            background = CouiDialogDefaults.themeColors(dark).surface,
+            modifier = Modifier.fillMaxWidth().height(560.dp),
+        ) { sheetContentModifier, sheetBackdrop ->
+            Box(sheetContentModifier) {
             Column(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -786,7 +788,6 @@ private fun DrugEditSheet(
                     backdrop = sheetBackdrop,
                 )
             }
-        }
         }
     }
 }

@@ -30,7 +30,7 @@ import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
-import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
+import com.example.ticketocr.ui.components.SheetGlassBox
 import androidx.compose.foundation.background
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
@@ -143,10 +143,12 @@ fun InventoryEditSheet(
     ) {
         // BottomSheet 的内容槽是按内容高度测量的，weight(1f) 在里面会塌成 0；
         // 这里像字典编辑 sheet 一样给固定内容高度，字段区再用 weight 占满。
-        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
-        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
-        Box(Modifier.fillMaxWidth().height(580.dp)) {
-        Box(Modifier.matchParentSize().then(sheetSource)) {
+        // Sheet 原生表面材质照常透出；局部采样层只给底部按钮消费，隐藏预览不盖回面板。
+        SheetGlassBox(
+            background = CouiDialogDefaults.themeColors(dark).surface,
+            modifier = Modifier.fillMaxWidth().height(580.dp),
+        ) { sheetContentModifier, sheetBackdrop ->
+        Box(sheetContentModifier) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
         ) {
@@ -221,7 +223,6 @@ fun InventoryEditSheet(
                 modifier = Modifier.weight(1f),
                 backdrop = sheetBackdrop,
             )
-        }
         }
         }
     }

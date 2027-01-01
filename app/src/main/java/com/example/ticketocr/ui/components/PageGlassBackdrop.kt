@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
@@ -61,18 +62,38 @@ fun BoxScope.PageGlassBackdropSource(state: PageGlassBackdrop) {
 }
 
 /**
- * Sheet 局部玻璃采样源：自建局部 [CouiBackdrop]（drawSource 只录制挂载节点的 drawContent），
- * 把采样节点挂在面板正文容器上，不铺底色、不遮挡 CouiBottomSheet 原生表面材质。
- * 底部按钮、已销售卡等浮层作为正文容器的兄弟节点消费同一份 [CouiBackdrop]，
- * 既只采面板自身正文，不会采到面板底下的页面，也不会自采样；同时经 [ProvideCouiMenuBackdrop]
- * 提供给面板内菜单使用。
+ * Sheet 玻璃容器：保留 CouiBottomSheet 原生表面模糊，同时为底部按钮 / 已销售卡 / 菜单提供
+ * “面板表面色 + 面板正文”的局部采样源。
+ *
+ * - 可见正文不铺底色，CouiBottomSheet 自己的半透明模糊材质照常透出；
+ * - [sheetContentModifier] 挂到正文容器上，[capturePageBlur] 只把底色和正文录进离屏采样层；
+ * - 采样预览节点用 `graphicsLayer(alpha = 0f)` 隐藏，避免把整层采样盖回 Sheet 表面；
+ * - 浮层按钮 / 卡片作为正文容器外的兄弟节点，通过回调的 [CouiBackdrop] 消费采样，既不含自身也不采面板下方页面。
  */
 @Composable
-fun ProvideSheetGlassBackdrop(
-    content: @Composable (sheetSource: Modifier, backdrop: CouiBackdrop) -> Unit,
+fun SheetGlassBox(
+    background: Color,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.(sheetContentModifier: Modifier, backdrop: CouiBackdrop) -> Unit,
 ) {
-    val sheetBackdrop = rememberCouiBackdrop(drawSource = { drawContent() })
-    ProvideCouiMenuBackdrop(backdrop = sheetBackdrop) {
-        content(Modifier.couiBackdrop(sheetBackdrop), sheetBackdrop)
+    val glass = rememberPageGlassBackdrop(background)
+    ProvideCouiMenuBackdrop(backdrop = glass.backdrop) {
+        Box(modifier) {
+            val ready = glass.blur.ready
+            key(ready, glass.epoch) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = 0f }
+                        .couiBackdrop(glass.backdrop)
+                )
+            }
+            content(
+                Modifier
+                    .matchParentSize()
+                    .capturePageBlur(glass.blur, background),
+                glass.backdrop,
+            )
+        }
     }
 }
