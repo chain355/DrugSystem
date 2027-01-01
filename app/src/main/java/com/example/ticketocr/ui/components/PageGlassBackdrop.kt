@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import kotlinx.coroutines.delay
 
 /**
@@ -56,5 +57,22 @@ fun BoxScope.PageGlassBackdropSource(state: PageGlassBackdrop) {
     val ready = state.blur.ready
     key(ready, state.epoch) {
         Box(Modifier.matchParentSize().couiBackdrop(state.backdrop))
+    }
+}
+
+/**
+ * Sheet 局部玻璃采样源：自建局部 [CouiBackdrop]（drawSource 只录制挂载节点的 drawContent），
+ * 把采样节点挂在面板正文容器上，不铺底色、不遮挡 CouiBottomSheet 原生表面材质。
+ * 底部按钮、已销售卡等浮层作为正文容器的兄弟节点消费同一份 [CouiBackdrop]，
+ * 既只采面板自身正文，不会采到面板底下的页面，也不会自采样；同时经 [ProvideCouiMenuBackdrop]
+ * 提供给面板内菜单使用。
+ */
+@Composable
+fun ProvideSheetGlassBackdrop(
+    content: @Composable (sheetSource: Modifier, backdrop: CouiBackdrop) -> Unit,
+) {
+    val sheetBackdrop = rememberCouiBackdrop(drawSource = { drawContent() })
+    ProvideCouiMenuBackdrop(backdrop = sheetBackdrop) {
+        content(Modifier.couiBackdrop(sheetBackdrop), sheetBackdrop)
     }
 }

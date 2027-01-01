@@ -30,9 +30,7 @@ import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
-import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
-import com.example.ticketocr.ui.components.capturePageBlur
-import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
 import androidx.compose.foundation.background
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
@@ -145,14 +143,12 @@ fun InventoryEditSheet(
     ) {
         // BottomSheet 的内容槽是按内容高度测量的，weight(1f) 在里面会塌成 0；
         // 这里像字典编辑 sheet 一样给固定内容高度，字段区再用 weight 占满。
-        // 底部按钮的原生模糊采样源来自面板正文录制层，不铺不透明底栏。
-        val sheetSurface = CouiDialogDefaults.themeColors(dark).surface
-        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
+        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
         Box(Modifier.fillMaxWidth().height(580.dp)) {
-        PageGlassBackdropSource(sheetGlass)
-        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
+        Box(Modifier.matchParentSize().then(sheetSource)) {
         Column(
-            Modifier.fillMaxSize().background(sheetSurface).padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
         ) {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 76.dp),
@@ -211,7 +207,7 @@ fun InventoryEditSheet(
                 "取消",
                 onClick = { requestClose() },
                 modifier = Modifier.weight(1f),
-                backdrop = sheetGlass.backdrop,
+                backdrop = sheetBackdrop,
             )
             PrimaryCapsuleButton(
                 "保存",
@@ -223,8 +219,9 @@ fun InventoryEditSheet(
                 },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.weight(1f),
-                backdrop = sheetGlass.backdrop,
+                backdrop = sheetBackdrop,
             )
+        }
         }
         }
     }

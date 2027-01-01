@@ -53,7 +53,6 @@ import com.example.ticketocr.ui.theme.sheetCard
 import com.example.ticketocr.ui.theme.sheetContainer
 import com.example.ticketocr.util.CompanyNames
 import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.menu.couiMenuAnchor
 import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.chip.CouiChipTabItem
@@ -65,9 +64,7 @@ import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.ticketocr.ui.components.PageGlassBackdropSource
-import com.example.ticketocr.ui.components.capturePageBlur
-import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
+import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.couiGlassPanel
 import com.itos.coui.shape.CouiShape
@@ -262,22 +259,19 @@ fun SellInventorySheet(
             Text("销库存", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         },
     ) {
-        // 销库存面板的玻璃采样源只录制面板正文（搜索栏 / 筛选 / 药品列表），不采集面板底下的页面。
-        // 已销售卡和底部按钮是录制层外的兄弟节点，消费同一份面板源，避免自采样闪退。
-        val sheetSurface = CouiDialogDefaults.themeColors(dark).surface
-        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        // 面板局部采样源挂在正文容器上，只录制正文、不铺底色，保留 CouiBottomSheet 原生表面模糊材质。
+        // 已销售卡和底部按钮是正文容器外的兄弟节点，消费同一份面板源，既采面板自身又不自采样。
         val glassRenderer = remember {
             if (Build.VERSION.SDK_INT >= 34) {
                 runCatching { CouiFloatingRenderer.standalone() }.getOrNull()
             } else null
         }
         val soldShape = remember { CouiShape(14.dp, 2f) }
-        ProvideCouiMenuBackdrop(backdrop = sheetGlass.backdrop) {
+        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
         // 固定高度：sheet 内容槽按 wrap 测量，内部 weight 列表必须有界，否则列表高度会塌成 0。
         Box(Modifier.fillMaxWidth().height(620.dp)) {
-            PageGlassBackdropSource(sheetGlass)
-            Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
-            Column(Modifier.fillMaxSize().background(sheetSurface)) {
+            Box(Modifier.matchParentSize().then(sheetSource)) {
+            Column(Modifier.fillMaxSize()) {
             // 搜索栏固定在面板顶部，不随下方结果滚动；复用历史页搜索栏展开态组件。
             val searchState = rememberCouiSearchBarState(true)
             SearchBar(
@@ -463,7 +457,7 @@ fun SellInventorySheet(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                             .couiGlassPanel(
-                                backdrop = sheetGlass.backdrop,
+                                backdrop = sheetBackdrop,
                                 renderer = glassRenderer,
                                 dark = dark,
                                 shape = soldShape,
@@ -554,14 +548,14 @@ fun SellInventorySheet(
                         text = "取消",
                         onClick = { close() },
                         modifier = Modifier.weight(1f),
-                        backdrop = sheetGlass.backdrop,
+                        backdrop = sheetBackdrop,
                     )
                     PrimaryCapsuleButton(
                         text = "确认",
                         onClick = { confirmAll() },
                         modifier = Modifier.weight(1f),
                         enabled = pending.isNotEmpty() && !busy,
-                        backdrop = sheetGlass.backdrop,
+                        backdrop = sheetBackdrop,
                     )
                 }
             }

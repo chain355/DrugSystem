@@ -69,9 +69,7 @@ import com.example.ticketocr.ui.components.ConfirmDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.StickyHeaderBackground
 import com.example.ticketocr.ui.components.rememberAppBackdrop
-import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
-import com.example.ticketocr.ui.components.capturePageBlur
-import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
 import com.example.ticketocr.ui.components.trimQtyText
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
@@ -667,14 +665,12 @@ private fun DrugEditSheet(
             Text("编辑药品", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         },
     ) {
-        // 面板内底部按钮的原生模糊采样源来自面板正文录制层，不铺不透明底栏。
-        val sheetSurface = CouiDialogDefaults.themeColors(dark).surface
-        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
+        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
         Box(Modifier.fillMaxWidth().height(560.dp)) {
-            PageGlassBackdropSource(sheetGlass)
-            Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
+            Box(Modifier.matchParentSize().then(sheetSource)) {
             Column(
-                Modifier.fillMaxSize().background(sheetSurface).padding(horizontal = 16.dp).padding(bottom = 76.dp),
+                Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("药品名称", fontSize = 13.sp, color = labelColor)
@@ -787,9 +783,10 @@ private fun DrugEditSheet(
                     },
                     enabled = name.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
-                    backdrop = sheetGlass.backdrop,
+                    backdrop = sheetBackdrop,
                 )
             }
+        }
         }
     }
 }

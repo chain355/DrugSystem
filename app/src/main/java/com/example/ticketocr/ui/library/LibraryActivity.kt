@@ -97,7 +97,6 @@ import com.itos.coui.layout.Scaffold
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu as CouiMenu
 import com.itos.coui.menu.couiMenuAnchor
-import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.search.SearchBar
 import com.itos.coui.search.rememberCouiSearchBarState
@@ -110,10 +109,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.example.ticketocr.ui.components.PageGlassBackdropSource
-import com.example.ticketocr.ui.components.capturePageBlur
-import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
-import com.itos.coui.dialog.CouiDialogDefaults
+import com.example.ticketocr.ui.components.ProvideSheetGlassBackdrop
 
 private val LIBRARY_TABS = listOf(
     LibraryEntry.KIND_HERB to "中药",
@@ -811,18 +807,15 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
         },
         trailingButton = null,
     ) {
-        // 面板正文录制层同时作为菜单与底部按钮的模糊采样源；按钮作为录制层外兄弟节点，不铺不透明底栏。
-        val sheetSurface = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface
-        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
-        ProvideCouiMenuBackdrop(backdrop = sheetGlass.backdrop) {
+        // 正文容器挂 Sheet 局部采样源，只录制正文、不铺底色，保留 Sheet 原生表面模糊材质；
+        // 菜单与底部按钮分别通过局部源和兄弟浮层消费面板正文。
+        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
         Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-        PageGlassBackdropSource(sheetGlass)
-        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
+        Box(Modifier.matchParentSize().then(sheetSource)) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .background(sheetSurface)
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -886,7 +879,7 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         ) {
-            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
             PrimaryCapsuleButton("确认", onClick = {
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
                 if (lines.isEmpty()) {
@@ -916,7 +909,7 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
                     onDismiss()
                     Toast.makeText(context, "已保存到资料库", Toast.LENGTH_SHORT).show()
                 }
-            }, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            }, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
         }
         }
         }
@@ -981,17 +974,14 @@ private fun EditEntrySheet(
         },
         trailingButton = null,
     ) {
-        // 底部按钮使用面板正文录制源的原生模糊材质，不铺不透明底栏。
-        val sheetSurface = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface
-        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        // 底部按钮采样面板正文自身的局部源，不铺底色，保留 Sheet 原生表面模糊材质。
+        ProvideSheetGlassBackdrop { sheetSource, sheetBackdrop ->
         Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-        PageGlassBackdropSource(sheetGlass)
-        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
+        Box(Modifier.matchParentSize().then(sheetSource)) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .background(sheetSurface)
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -1024,11 +1014,12 @@ private fun EditEntrySheet(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         ) {
-            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
             PrimaryCapsuleButton("确认", onClick = {
                 val target = entry ?: return@PrimaryCapsuleButton
                 onConfirm(target, text, images)
-            }, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            }, modifier = Modifier.weight(1f), backdrop = sheetBackdrop)
+        }
         }
         }
         }
