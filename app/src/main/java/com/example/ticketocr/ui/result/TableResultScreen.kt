@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -79,6 +80,9 @@ import com.example.ticketocr.ui.components.ChevronIcon
 import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.ExitConfirmDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.FramePerfLog
 import com.itos.coui.theme.CouiTheme
@@ -227,7 +231,12 @@ fun TableResultScreen(
         listState.animateScrollToItem(ti * 2 + 1)
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Box(Modifier.fillMaxSize()) {
+    val glassBackdrop = rememberPageGlassBackdrop(colors.background)
+    PageGlassBackdropSource(glassBackdrop)
+    // 正文层录制给底部浮动按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+    Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
+    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AppTopBar(
             title = title,
             onBack = onBack,
@@ -366,7 +375,12 @@ fun TableResultScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = 104.dp,
+            ),
         ) {
             drafts.forEachIndexed { tableIndex, draft ->
                 val isCollapsed = collapsed[tableIndex] == true
@@ -424,28 +438,46 @@ fun TableResultScreen(
             }
         }
 
-        if (selectMode && onDeleteImage != null) {
-            val hasSelection = selectedImages.isNotEmpty()
-            Box(Modifier.fillMaxWidth().padding(16.dp)) {
-                DestructiveCapsuleButton(
-                    text = if (hasSelection) "删除所选照片（${selectedImages.size}）"
-                    else "选择要删除的照片",
-                    enabled = hasSelection,
-                    onClick = {
-                        selectedImages.sortedDescending().forEach { onDeleteImage(it) }
-                        selectMode = false
-                        selectedImages = emptySet()
-                    },
-                )
-            }
-        } else if (onExport != null) {
-            Box(Modifier.fillMaxWidth().padding(16.dp)) {
-                PrimaryCapsuleButton(
-                    text = "导出为 Word",
-                    onClick = onExport,
-                )
-            }
+    }
+
+    // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。
+    if (selectMode && onDeleteImage != null) {
+        val hasSelection = selectedImages.isNotEmpty()
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp),
+        ) {
+            DestructiveCapsuleButton(
+                text = if (hasSelection) "删除所选照片（${selectedImages.size}）"
+                else "选择要删除的照片",
+                enabled = hasSelection,
+                onClick = {
+                    selectedImages.sortedDescending().forEach { onDeleteImage(it) }
+                    selectMode = false
+                    selectedImages = emptySet()
+                },
+                backdrop = glassBackdrop.backdrop,
+            )
         }
+    } else if (onExport != null) {
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp),
+        ) {
+            PrimaryCapsuleButton(
+                text = "导出为 Word",
+                onClick = onExport,
+                backdrop = glassBackdrop.backdrop,
+            )
+        }
+    }
+    }
     }
 
     if (showExitDialog) {

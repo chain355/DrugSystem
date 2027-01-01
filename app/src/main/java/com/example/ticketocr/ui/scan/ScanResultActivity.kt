@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -77,6 +78,9 @@ import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.ExitConfirmDialog
 import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.result.RecognizeLoadingPanel
@@ -493,9 +497,13 @@ private fun SuccessScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        val glassBackdrop = rememberPageGlassBackdrop(colors.background)
+        PageGlassBackdropSource(glassBackdrop)
         // 源节点必须覆盖整屏：Fab 的材质会按模糊半径采样周边，1dp 源会把周边采成透明黑边。
         Box(Modifier.matchParentSize().couiBackdrop(fabBackdrop))
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        // 正文层录制给底部浮动按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+        Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
+        Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AppTopBar(
             title = "扫码结果",
             onBack = onBack,
@@ -664,7 +672,7 @@ private fun SuccessScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = 104.dp),
         ) {
             if (codes.isEmpty()) {
                 item {
@@ -692,27 +700,41 @@ private fun SuccessScreen(
             }
         }
 
+        }
+        }
+        // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。
         if (selectMode) {
             val hasSelection = selectedImages.isNotEmpty()
-            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+            ) {
                 DestructiveCapsuleButton(
                     text = if (hasSelection) "删除所选照片（${selectedImages.size}）"
                     else "选择要删除的照片",
                     enabled = hasSelection,
                     onClick = onDeleteImages,
+                    backdrop = glassBackdrop.backdrop,
                 )
             }
         } else {
             PrimaryCapsuleButton(
                 text = "销库存",
                 onClick = { showSellSheet = true },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                backdrop = glassBackdrop.backdrop,
             )
             com.example.ticketocr.ui.inventory.SellInventorySheet(
                 visible = showSellSheet,
                 onDismiss = { showSellSheet = false },
             )
-        }
         }
     }
 

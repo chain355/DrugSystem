@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -113,6 +114,9 @@ import com.example.ticketocr.ui.components.FirstBatchDialog
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.util.FirstBatchStore
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.FramePerfLog
 import com.itos.coui.checkbox.Checkbox
@@ -267,7 +271,12 @@ fun TicketResultScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Box(Modifier.fillMaxSize()) {
+    val glassBackdrop = rememberPageGlassBackdrop(colors.background)
+    PageGlassBackdropSource(glassBackdrop)
+    // 正文层录制给底部浮动按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+    Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
+    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AppTopBar(
             title = title,
             onBack = onBack,
@@ -501,7 +510,12 @@ fun TicketResultScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = 104.dp,
+            ),
         ) {
             record.items.forEachIndexed { itemIndex, item ->
                 val drugCols = matrix.getOrElse(itemIndex) { emptyList() }
@@ -579,31 +593,48 @@ fun TicketResultScreen(
             }
         }
 
-        // 底部：选择模式下为删除胶囊按钮；否则为导出按钮（必填未齐时置灰不可点）。
-        if (selectMode && onDeleteImage != null) {
-            val hasSelection = selectedImages.isNotEmpty()
-            Box(Modifier.fillMaxWidth().padding(16.dp)) {
-                DestructiveCapsuleButton(
-                    text = if (hasSelection) "删除所选照片（${selectedImages.size}）"
-                    else "选择要删除的照片",
-                    enabled = hasSelection,
-                    onClick = {
-                        selectedImages.sortedDescending().forEach { onDeleteImage(it) }
-                        selectMode = false
-                        selectedImages = emptySet()
-                    },
-                )
-            }
-        } else if (showExport && onImportInventory != null) {
-            // 票据结果页只保留“导入库存”，作为整页一级操作；导出 txt 已移除。
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                PrimaryCapsuleButton(
-                    text = "导入库存",
-                    onClick = { onImportInventory?.invoke() },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+    }
+
+    // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。
+    if (selectMode && onDeleteImage != null) {
+        val hasSelection = selectedImages.isNotEmpty()
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp),
+        ) {
+            DestructiveCapsuleButton(
+                text = if (hasSelection) "删除所选照片（${selectedImages.size}）"
+                else "选择要删除的照片",
+                enabled = hasSelection,
+                onClick = {
+                    selectedImages.sortedDescending().forEach { onDeleteImage(it) }
+                    selectMode = false
+                    selectedImages = emptySet()
+                },
+                backdrop = glassBackdrop.backdrop,
+            )
         }
+    } else if (showExport && onImportInventory != null) {
+        // 票据结果页只保留“导入库存”，作为整页一级操作；导出 txt 已移除。
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            PrimaryCapsuleButton(
+                text = "导入库存",
+                onClick = { onImportInventory?.invoke() },
+                modifier = Modifier.fillMaxWidth(),
+                backdrop = glassBackdrop.backdrop,
+            )
+        }
+    }
+    }
     }
 
     if (showExitDialog) {

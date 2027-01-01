@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -78,10 +79,14 @@ import com.example.ticketocr.ui.components.StickyHeaderBackground
 import com.example.ticketocr.ui.components.ConfirmDialog
 import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.scan.ScanResultActivity
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.TimeFormat
+import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.checkbox.Checkbox
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.search.SearchBar
@@ -293,17 +298,21 @@ fun HistoryScreen(
         SearchMatcher.match(records, sessions, submitted)
     }
 
-    // 选择态内部自带底部操作栏，撤掉悬浮导航避让；常态与搜索态保留同一底部间距，
-    // 避免进/出搜索时 padding 瞬时变化引起内容区高度重排、页面跳一下。
-    Column(
-        Modifier
-            .fillMaxSize()
-            // 历史页自身必须有实底：导航胶囊的模糊采样层只录页面内容，
-            // 透明根节点会让采样层出现黑块（首页/设置页都有各自的实底）。
-            .background(colors.background)
-            .statusBarsPadding()
-            .then(if (selectMode) Modifier else Modifier.padding(bottom = 88.dp)),
-    ) {
+    // 列表直接铺到页面底部：导航胶囊 / 选择操作栏都是浮动控件叠在正文上，
+    // 列表滚动时从控件后方透出，由 COUI 原生模糊材质采样；底部避让改由列表 contentPadding 承担。
+    val glassBackdrop = rememberPageGlassBackdrop(colors.background)
+    Box(Modifier.fillMaxSize()) {
+        PageGlassBackdropSource(glassBackdrop)
+        // 正文层录制给选择模式底部按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+        Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                // 历史页自身必须有实底：导航胶囊的模糊采样层只录页面内容，
+                // 透明根节点会让采样层出现黑块（首页/设置页都有各自的实底）。
+                .background(colors.background)
+                .statusBarsPadding(),
+        ) {
         AnimatedContent(
             targetState = searchActive,
             modifier = Modifier.weight(1f),
@@ -473,6 +482,7 @@ fun HistoryScreen(
                                     selected = if (allIn) selected - keys.toSet() else selected + keys
                                     if (selected.isEmpty()) exitSelect()
                                 },
+                                bottomInset = if (selectMode) 120.dp else 104.dp,
                             )
                         } else if (pageItems.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -482,9 +492,8 @@ fun HistoryScreen(
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                                 Card(
                                     modifier = Modifier
-                                        .wrapContentHeight()
-                                        .fillMaxWidth()
-                                        .padding(PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)),
+                                        .fillMaxSize()
+                                        .padding(start = 16.dp, end = 16.dp),
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = colors.card),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -493,9 +502,13 @@ fun HistoryScreen(
                                     SideEffect { scrollStates[page] = scrollState }
                                     Column(
                                         Modifier
-                                            .fillMaxWidth()
+                                            .fillMaxSize()
                                             .verticalScroll(scrollState)
-                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            .padding(horizontal = 16.dp)
+                                            .padding(
+                                                top = 4.dp,
+                                                bottom = if (selectMode) 120.dp else 104.dp,
+                                            ),
                                     ) {
                                         pageItems.forEachIndexed { index, item ->
                                             HistoryRow(
@@ -515,15 +528,22 @@ fun HistoryScreen(
                         }
                     }
 
-                    if (selectMode) {
-                        SelectionBar(
-                            count = selected.size,
-                            onExport = { exportSelected() },
-                            onDelete = { pendingDelete = itemsSelected() },
-                        )
-                    }
                 }
             }
+        }
+        }
+        }
+
+        if (selectMode) {
+            SelectionBar(
+                count = selected.size,
+                onExport = { exportSelected() },
+                onDelete = { pendingDelete = itemsSelected() },
+                backdrop = glassBackdrop.backdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            )
         }
     }
 
@@ -556,6 +576,7 @@ private fun ScanDateList(
     onClick: (Item) -> Unit,
     onLongClick: (Item) -> Unit,
     onToggleGroup: (List<String>) -> Unit,
+    bottomInset: androidx.compose.ui.unit.Dp = 104.dp,
 ) {
     val colors = CouiTheme.colorScheme
     val state = rememberLazyListState()
@@ -570,7 +591,7 @@ private fun ScanDateList(
     LazyColumn(
         state = state,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomInset),
     ) {
         groups.forEach { (date, groupItems) ->
             val isCollapsed = collapsed[date] == true
@@ -754,11 +775,16 @@ private fun HistoryRow(
 }
 
 @Composable
-private fun SelectionBar(count: Int, onExport: () -> Unit, onDelete: () -> Unit) {
-    val colors = CouiTheme.colorScheme
+private fun SelectionBar(
+    count: Int,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+    backdrop: CouiBackdrop,
+    modifier: Modifier = Modifier,
+) {
     val enabled = count > 0
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -768,6 +794,7 @@ private fun SelectionBar(count: Int, onExport: () -> Unit, onDelete: () -> Unit)
                 text = "导出（$count）",
                 enabled = enabled,
                 onClick = onExport,
+                backdrop = backdrop,
             )
         }
         Box(Modifier.weight(1f)) {
@@ -775,6 +802,7 @@ private fun SelectionBar(count: Int, onExport: () -> Unit, onDelete: () -> Unit)
                 text = "删除（$count）",
                 enabled = enabled,
                 onClick = onDelete,
+                backdrop = backdrop,
             )
         }
     }
