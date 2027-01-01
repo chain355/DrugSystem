@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
@@ -30,14 +30,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -54,8 +58,10 @@ import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.scan.ScanRecognizer
 import com.example.ticketocr.ui.components.AppTopBar
+import com.example.ticketocr.ui.components.capturePageBlur
 import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
+import com.example.ticketocr.ui.components.rememberPageBlur
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.inventory.SellInventorySheet
 import com.example.ticketocr.ui.result.RecognizeCoordinator
@@ -66,8 +72,12 @@ import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.OcrDebugLog
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.layout.Scaffold
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -125,72 +135,105 @@ class GalleryActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 val context = LocalContext.current
+                val colors = CouiTheme.colorScheme
                 Box(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .background(CouiTheme.colorScheme.background)
-                ) {
-                    AppTopBar(
-                        title = modeTitle(),
-                        onBack = { finish() },
-                    )
-
-                    LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Fixed(2),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalItemSpacing = 12.dp,
-                    ) {
-                        itemsIndexed(paths) { index, path ->
-                            GalleryItem(
-                                path = path,
-                                onOpen = {
-                                    ImageViewerActivity.launch(context, paths, index)
-                                },
-                                onDelete = { paths.removeAt(index) },
-                            )
-                        }
-                    }
-
-                    // 底部两行：第一行“再拍一张 / 添加图片”等宽；第二行“开始识别”整宽。
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            SecondaryCapsuleButton(
-                                text = "再拍一张",
-                                onClick = { launchCamera() },
-                                modifier = Modifier.weight(1f),
-                            )
-                            SecondaryCapsuleButton(
-                                text = "添加图片",
-                                onClick = {
-                                    pickLauncher.launch(
-                                        PickVisualMediaRequest(
-                                            ActivityResultContracts.PickVisualMedia.ImageOnly
-                                        )
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        PrimaryCapsuleButton(
-                            text = "开始识别（${paths.size}）",
-                            enabled = paths.isNotEmpty() && !recognizing,
-                            onClick = { startRecognize() },
-                            modifier = Modifier.fillMaxWidth(),
+                // COUI Scaffold 自动录制正文源，顶栏直接消费该源绘制原生渐变模糊。
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = colors.background,
+                    topBar = {
+                        AppTopBar(
+                            title = modeTitle(),
+                            onBack = { finish() },
+                            useScaffoldBackdrop = true,
                         )
+                    },
+                ) { innerPadding ->
+                    val pageBlur = rememberPageBlur()
+                    val pageBackdropBg = colors.background
+                    val pageBackdrop = rememberCouiBackdrop(drawSource = {
+                        if (pageBlur.ready) drawLayer(pageBlur.layer) else drawRect(pageBackdropBg)
+                    })
+                    val blurReady = pageBlur.ready
+                    var backdropEpoch by remember { mutableStateOf(0) }
+                    LaunchedEffect(Unit) {
+                        // 首帧录制层未就绪时重新挂一次采样节点，避免玻璃材质缓存成空源黑块。
+                        delay(150)
+                        backdropEpoch += 1
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        key(blurReady, backdropEpoch) {
+                            Box(Modifier.matchParentSize().couiBackdrop(pageBackdrop))
+                        }
+                        // 只录制网格正文作为模糊采样源；底部按钮是外层兄弟节点，
+                        // 不参与录制，也不会反过来采样到自己。
+                        Box(Modifier.fillMaxSize().capturePageBlur(pageBlur)) {
+                            Box(Modifier.fillMaxSize().background(colors.background))
+                            LazyVerticalStaggeredGrid(
+                                columns = StaggeredGridCells.Fixed(2),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = innerPadding.calculateTopPadding() + 12.dp,
+                                    bottom = 176.dp + innerPadding.calculateBottomPadding(),
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalItemSpacing = 12.dp,
+                            ) {
+                                itemsIndexed(paths) { index, path ->
+                                    GalleryItem(
+                                        path = path,
+                                        onOpen = {
+                                            ImageViewerActivity.launch(context, paths, index)
+                                        },
+                                        onDelete = { paths.removeAt(index) },
+                                    )
+                                }
+                            }
+                        }
+
+                        // 底部两行：不铺不透明底色，按钮直接使用 COUI 原生模糊材质，
+                        // 网格内容滚到按钮后方时能真实透出模糊效果。
+                        Column(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SecondaryCapsuleButton(
+                                    text = "再拍一张",
+                                    onClick = { launchCamera() },
+                                    modifier = Modifier.weight(1f),
+                                    backdrop = pageBackdrop,
+                                )
+                                SecondaryCapsuleButton(
+                                    text = "添加图片",
+                                    onClick = {
+                                        pickLauncher.launch(
+                                            PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    backdrop = pageBackdrop,
+                                )
+                            }
+                            PrimaryCapsuleButton(
+                                text = "开始识别（${paths.size}）",
+                                enabled = paths.isNotEmpty() && !recognizing,
+                                onClick = { startRecognize() },
+                                modifier = Modifier.fillMaxWidth(),
+                                backdrop = pageBackdrop,
+                            )
+                        }
                     }
                 }
 

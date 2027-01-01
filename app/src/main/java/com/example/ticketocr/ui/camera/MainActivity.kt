@@ -63,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +80,7 @@ import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelStore
+import com.example.ticketocr.ui.components.AppLargeTopBar
 import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.CloudCredentialDialog
 import com.example.ticketocr.ui.components.GlassCircleButton
@@ -98,6 +100,7 @@ import com.example.ticketocr.util.PermissionUtil
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Scaffold
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
@@ -106,6 +109,7 @@ import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
@@ -765,18 +769,50 @@ class MainActivity : ComponentActivity() {
                 else -> "晚上好"
             }
         }
-        val showMonthlyExpiryReminder = remember {
-            java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH) == 1
+        val monthKey = remember {
+            val now = java.util.Calendar.getInstance()
+            "%04d-%02d".format(
+                now.get(java.util.Calendar.YEAR),
+                now.get(java.util.Calendar.MONTH) + 1,
+            )
         }
+        var showMonthlyExpiryReminder by remember {
+            val today = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
+            val dismissed = pref.getString(KEY_EXPIRY_REMINDER_DISMISSED_MONTH, "") == monthKey
+            val shownBefore = pref.getString(KEY_EXPIRY_REMINDER_SHOWN_MONTH, "") == monthKey
+            // 月初首次展示后记下本月已触发；之后即使跨天重建也保留到用户点击“去查看”为止。
+            if (today == 1 && !dismissed && !shownBefore) {
+                pref.edit().putString(KEY_EXPIRY_REMINDER_SHOWN_MONTH, monthKey).apply()
+            }
+            mutableStateOf(!dismissed && (today == 1 || shownBefore))
+        }
+        val homeScroll = rememberScrollState()
+        val appBarBehavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+            canScroll = { homeScroll.canScrollForward || homeScroll.canScrollBackward },
+        )
 
+        // 使用 COUI Scaffold 自动录制正文源，给首页大标题顶栏提供原生渐变模糊采样；
+        // 顶栏直接读取 Scaffold 正文源，不传空 backdrop，避免自采样黑块或冷启动闪退。
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(appBarBehavior.nestedScrollConnection),
+            containerColor = colors.background,
+            topBar = {
+                AppLargeTopBar(
+                    title = "青柴药库",
+                    scrollBehavior = appBarBehavior,
+                    useScaffoldBackdrop = true,
+                )
+            },
+        ) { contentPadding ->
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .background(colors.background)
+                .verticalScroll(homeScroll)
+                .padding(top = contentPadding.calculateTopPadding())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 96.dp),
+                .padding(bottom = contentPadding.calculateBottomPadding() + 96.dp),
         ) {
             // 头图横幅：点击换图；左下角叠头像与问候语。
             Box(
@@ -839,7 +875,13 @@ class MainActivity : ComponentActivity() {
             }
 
             if (showMonthlyExpiryReminder) {
-                ExpiryReminderBanner(onClick = onOpenExpiryInventory)
+                ExpiryReminderBanner(onClick = {
+                    // 只有用户主动点“去查看”才标记本月已读并收起提醒；
+                    // 切页、退后台或重建页面都不会让提醒自行消失。
+                    pref.edit().putString(KEY_EXPIRY_REMINDER_DISMISSED_MONTH, monthKey).apply()
+                    showMonthlyExpiryReminder = false
+                    onOpenExpiryInventory()
+                })
             }
 
             // 功能宫格：字典/库存一行、三个扫一扫一行（倒数第二行）、查资料与导出日志一行。
@@ -914,6 +956,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
         }
     }
 
@@ -1117,5 +1160,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val KEY_HEADER = "header_path"
         private const val KEY_AVATAR = "avatar_path"
+        private const val KEY_EXPIRY_REMINDER_DISMISSED_MONTH = "expiry_reminder_dismissed_month"
+        private const val KEY_EXPIRY_REMINDER_SHOWN_MONTH = "expiry_reminder_shown_month"
     }
 }

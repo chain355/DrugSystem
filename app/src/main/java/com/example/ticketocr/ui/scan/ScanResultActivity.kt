@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -846,6 +847,7 @@ private fun CodeRow(
                 fontSize = 15.sp,
                 color = if (anchor) colors.accent else colors.onSurface,
             ),
+            cursorBrush = SolidColor(if (anchor) colors.accent else colors.onSurface),
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
