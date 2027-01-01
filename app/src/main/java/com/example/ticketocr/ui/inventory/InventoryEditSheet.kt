@@ -30,6 +30,10 @@ import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import androidx.compose.foundation.background
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
 import com.itos.coui.switch.Switch
@@ -141,12 +145,17 @@ fun InventoryEditSheet(
     ) {
         // BottomSheet 的内容槽是按内容高度测量的，weight(1f) 在里面会塌成 0；
         // 这里像字典编辑 sheet 一样给固定内容高度，字段区再用 weight 占满。
+        // 底部按钮的原生模糊采样源来自面板正文录制层，不铺不透明底栏。
+        val sheetSurface = CouiDialogDefaults.themeColors(dark).surface
+        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
         Box(Modifier.fillMaxWidth().height(580.dp)) {
+        PageGlassBackdropSource(sheetGlass)
+        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().background(sheetSurface).padding(horizontal = 16.dp),
         ) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SheetField("药品名称", name, { name = it })
@@ -192,23 +201,30 @@ fun InventoryEditSheet(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SecondaryCapsuleButton("取消", onClick = { requestClose() }, modifier = Modifier.weight(1f))
-                PrimaryCapsuleButton(
-                    "保存",
-                    onClick = {
-                        buildEdited()?.let {
-                            onSave(it)
-                            requestClose()
-                        }
-                    },
-                    enabled = name.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        }
+        }
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SecondaryCapsuleButton(
+                "取消",
+                onClick = { requestClose() },
+                modifier = Modifier.weight(1f),
+                backdrop = sheetGlass.backdrop,
+            )
+            PrimaryCapsuleButton(
+                "保存",
+                onClick = {
+                    buildEdited()?.let {
+                        onSave(it)
+                        requestClose()
+                    }
+                },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.weight(1f),
+                backdrop = sheetGlass.backdrop,
+            )
         }
         }
     }

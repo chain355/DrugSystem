@@ -110,6 +110,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
+import com.itos.coui.dialog.CouiDialogDefaults
 
 private val LIBRARY_TABS = listOf(
     LibraryEntry.KIND_HERB to "中药",
@@ -807,14 +811,19 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
         },
         trailingButton = null,
     ) {
-        // 菜单材质源取浮动层内容自身，只录制内容、不铺底色，菜单只模糊录入面板。
-        ProvideCouiMenuBackdrop { sheetSource ->
+        // 面板正文录制层同时作为菜单与底部按钮的模糊采样源；按钮作为录制层外兄弟节点，不铺不透明底栏。
+        val sheetSurface = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface
+        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        ProvideCouiMenuBackdrop(backdrop = sheetGlass.backdrop) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
+        PageGlassBackdropSource(sheetGlass)
+        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .then(sheetSource)
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+                .background(sheetSurface)
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 类型选择：单条列表行，左侧标题，右侧当前值 + 上下箭头；菜单锚定点击行弹出。
@@ -871,39 +880,44 @@ private fun AddEntrySheet(visible: Boolean, onDismiss: () -> Unit) {
                 maxLines = 8,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                PrimaryCapsuleButton("确认", onClick = {
-                    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    if (lines.isEmpty()) {
-                        Toast.makeText(context, "请先填写名称与内容", Toast.LENGTH_SHORT).show()
-                        return@PrimaryCapsuleButton
-                    }
-                    val title = lines.first()
-                    val body = lines.drop(1).joinToString("\n")
-                    val kind = when (kindIndex) {
-                        1 -> LibraryEntry.KIND_FORMULA
-                        2 -> LibraryEntry.KIND_POINT
-                        else -> LibraryEntry.KIND_HERB
-                    }
-                    scope.launch {
-                        LibraryRepository.addCustom(
-                            context,
-                            LibraryEntry(
-                                kind = kind,
-                                title = title,
-                                category = listOf(KIND_LABELS[kindIndex]),
-                                summary = body.lineSequence().firstOrNull().orEmpty(),
-                                sections = listOf(LibrarySection("备注", body)),
-                                subs = emptyList(),
-                                custom = true,
-                            ),
-                        )
-                        onDismiss()
-                        Toast.makeText(context, "已保存到资料库", Toast.LENGTH_SHORT).show()
-                    }
-                }, modifier = Modifier.weight(1f))
-            }
+        }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        ) {
+            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            PrimaryCapsuleButton("确认", onClick = {
+                val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) {
+                    Toast.makeText(context, "请先填写名称与内容", Toast.LENGTH_SHORT).show()
+                    return@PrimaryCapsuleButton
+                }
+                val title = lines.first()
+                val body = lines.drop(1).joinToString("\n")
+                val kind = when (kindIndex) {
+                    1 -> LibraryEntry.KIND_FORMULA
+                    2 -> LibraryEntry.KIND_POINT
+                    else -> LibraryEntry.KIND_HERB
+                }
+                scope.launch {
+                    LibraryRepository.addCustom(
+                        context,
+                        LibraryEntry(
+                            kind = kind,
+                            title = title,
+                            category = listOf(KIND_LABELS[kindIndex]),
+                            summary = body.lineSequence().firstOrNull().orEmpty(),
+                            sections = listOf(LibrarySection("备注", body)),
+                            subs = emptyList(),
+                            custom = true,
+                        ),
+                    )
+                    onDismiss()
+                    Toast.makeText(context, "已保存到资料库", Toast.LENGTH_SHORT).show()
+                }
+            }, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+        }
         }
         }
     }
@@ -967,11 +981,18 @@ private fun EditEntrySheet(
         },
         trailingButton = null,
     ) {
+        // 底部按钮使用面板正文录制源的原生模糊材质，不铺不透明底栏。
+        val sheetSurface = CouiDialogDefaults.themeColors(CouiTheme.isDark).surface
+        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
+        PageGlassBackdropSource(sheetGlass)
+        Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+                .background(sheetSurface)
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 输入区留出定位图选择区高度；文本超出框内滚动，底部按钮固定。
@@ -997,16 +1018,21 @@ private fun EditEntrySheet(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                PrimaryCapsuleButton("确认", onClick = {
-                    val target = entry ?: return@PrimaryCapsuleButton
-                    onConfirm(target, text, images)
-                }, modifier = Modifier.weight(1f))
-            }
+        }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        ) {
+            SecondaryCapsuleButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+            PrimaryCapsuleButton("确认", onClick = {
+                val target = entry ?: return@PrimaryCapsuleButton
+                onConfirm(target, text, images)
+            }, modifier = Modifier.weight(1f), backdrop = sheetGlass.backdrop)
+        }
+        }
         }
     }
-}
 
 
 /** 穴位定位图选择区：浅灰描边圆角方块 + 多图缩略图，未选择时沿用内置定位图。 */

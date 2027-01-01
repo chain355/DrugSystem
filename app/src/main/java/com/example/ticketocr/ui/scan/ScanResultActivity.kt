@@ -89,6 +89,7 @@ import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.OcrDebugLog
 import com.example.ticketocr.util.TimeFormat
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
@@ -156,7 +157,7 @@ class ScanResultActivity : ComponentActivity() {
         }
 
         setContent {
-            AppTheme {
+            AppTheme(menuBackdrop = false) {
                 when (val s = state) {
                     is UiState.Loading -> RecognizeLoadingPanel(
                         progress = s.progress,
@@ -502,6 +503,7 @@ private fun SuccessScreen(
         // 源节点必须覆盖整屏：Fab 的材质会按模糊半径采样周边，1dp 源会把周边采成透明黑边。
         Box(Modifier.matchParentSize().couiBackdrop(fabBackdrop))
         // 正文层录制给底部浮动按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+        ProvideCouiMenuBackdrop(backdrop = glassBackdrop.backdrop) {
         Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
         Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AppTopBar(
@@ -700,6 +702,7 @@ private fun SuccessScreen(
             }
         }
 
+        }
         }
         }
         // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。

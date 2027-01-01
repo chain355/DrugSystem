@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -69,6 +70,9 @@ import androidx.lifecycle.lifecycleScope
 import com.example.ticketocr.R
 import com.example.ticketocr.ui.components.AppTopBar
 import com.example.ticketocr.ui.components.CollapsibleSectionHeader
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.components.QuantityInputDialog
 import com.example.ticketocr.ui.components.StickyHeaderBackground
 import com.example.ticketocr.ui.components.TopBarActionButton
@@ -88,6 +92,7 @@ import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu as CouiMenu
 import com.itos.coui.menu.couiMenuAnchor
@@ -124,7 +129,7 @@ class PrepActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            AppTheme(menuBackdrop = false) {
                 var showSellSheet by remember { mutableStateOf(false) }
                 var sellQuery by remember { mutableStateOf("") }
                 PrepScreen(
@@ -297,7 +302,12 @@ private fun PrepScreen(
         now - since <= PrepRepository.RECENT_LOW_MS
     }
 
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
+    val glassBackdrop = rememberPageGlassBackdrop(colors.background)
+    Box(Modifier.fillMaxSize()) {
+        PageGlassBackdropSource(glassBackdrop)
+        ProvideCouiMenuBackdrop(backdrop = glassBackdrop.backdrop) {
+        Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
+        Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AnimatedContent(
             targetState = searchActive,
             modifier = Modifier.weight(1f),
@@ -409,16 +419,23 @@ private fun PrepScreen(
                 }
             }
         }
+        }
+        }
+        }
         if (!searchActive) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CouiButton(
                     modifier = Modifier.weight(0.36f),
                     onClick = { onSellInventory(null) },
-                    backdrop = backdrop,
+                    backdrop = glassBackdrop.backdrop,
                     dark = CouiTheme.isDark,
                     style = CouiButtonStyle.Secondary,
                     colors = CouiButtonDefaults.secondaryColors(),
@@ -429,7 +446,7 @@ private fun PrepScreen(
                     modifier = Modifier.weight(0.64f),
                     onClick = onExecute,
                     enabled = planned.isNotEmpty(),
-                    backdrop = backdrop,
+                    backdrop = glassBackdrop.backdrop,
                     dark = CouiTheme.isDark,
                     style = CouiButtonStyle.Primary,
                     themeTint = colors.accent,
@@ -598,7 +615,7 @@ private fun PendingPage(
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
     ) {
         groups.forEach { (key, rows) ->
             val title = "库存 ${qtyText(key.first, key.second)}"
@@ -670,7 +687,7 @@ private fun PlannedList(
     }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
     ) {
         if (plannedSorted.isNotEmpty()) {
             item { SectionHeader("未执行", plannedSorted.size) }

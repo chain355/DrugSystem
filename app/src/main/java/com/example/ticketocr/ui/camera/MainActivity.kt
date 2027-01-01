@@ -885,11 +885,11 @@ class MainActivity : ComponentActivity() {
             }
 
             // 功能宫格：字典/库存一行、三个扫一扫一行（倒数第二行）、查资料与导出日志一行。
+            // 与月初提醒（若有）的间距和卡片行间距一致，均为 12.dp。
             Column(
-                Modifier.padding(top = 16.dp),
+                Modifier.padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                     FunctionCard(
                         modifier = Modifier.weight(1f),

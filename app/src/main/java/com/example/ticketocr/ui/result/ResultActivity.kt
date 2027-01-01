@@ -82,7 +82,7 @@ class ResultActivity : ComponentActivity() {
         val recordId = intent.getStringExtra(EXTRA_RECORD_ID)
         val paths = intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty()
         setContent {
-            AppTheme {
+            AppTheme(menuBackdrop = false) {
                 Box(Modifier.fillMaxSize()) {
                     when (val s = state) {
                         is UiState.Loading -> RecognizeLoadingPanel(progress = s.progress, stage = s.stage)

@@ -1,5 +1,6 @@
 package com.example.ticketocr.ui.inventory
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -64,6 +65,16 @@ import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.capturePageBlur
+import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
+import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.effect.couiGlassPanel
+import com.itos.coui.shape.CouiShape
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 
 /** 一次销售的目标药品（跨全部来源聚合）。 */
 private data class SellTarget(
@@ -251,12 +262,22 @@ fun SellInventorySheet(
             Text("销库存", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         },
     ) {
-        // 菜单材质源取浮动层内容自身：只录制内容供菜单采样，
-        // 不铺底色、不改 Sheet 表面材质，避免影响 Sheet 原生外观与模糊。
-        ProvideCouiMenuBackdrop { sheetSource ->
+        // 销库存面板的玻璃采样源只录制面板正文（搜索栏 / 筛选 / 药品列表），不采集面板底下的页面。
+        // 已销售卡和底部按钮是录制层外的兄弟节点，消费同一份面板源，避免自采样闪退。
+        val sheetSurface = CouiDialogDefaults.themeColors(dark).surface
+        val sheetGlass = rememberPageGlassBackdrop(sheetSurface)
+        val glassRenderer = remember {
+            if (Build.VERSION.SDK_INT >= 34) {
+                runCatching { CouiFloatingRenderer.standalone() }.getOrNull()
+            } else null
+        }
+        val soldShape = remember { CouiShape(14.dp, 2f) }
+        ProvideCouiMenuBackdrop(backdrop = sheetGlass.backdrop) {
         // 固定高度：sheet 内容槽按 wrap 测量，内部 weight 列表必须有界，否则列表高度会塌成 0。
-        Box(Modifier.fillMaxWidth().height(620.dp).then(sheetSource)) {
-        Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(620.dp)) {
+            PageGlassBackdropSource(sheetGlass)
+            Box(Modifier.fillMaxSize().capturePageBlur(sheetGlass.blur)) {
+            Column(Modifier.fillMaxSize().background(sheetSurface)) {
             // 搜索栏固定在面板顶部，不随下方结果滚动；复用历史页搜索栏展开态组件。
             val searchState = rememberCouiSearchBarState(true)
             SearchBar(
@@ -290,7 +311,12 @@ fun SellInventorySheet(
                 else -> LazyColumn(
                     state = if (sortByStock) stockListState else expiryListState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = if (sold.isNotEmpty()) 196.dp else 88.dp,
+                        top = 4.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(groups, key = { it.first }) { (name, allRows, rows) ->
@@ -424,15 +450,37 @@ fun SellInventorySheet(
                 }
             }
 
-            AnimatedVisibility(visible = sold.isNotEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .background(colors.sheetContainer, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
+            }
+            }
+            // 底部浮层：已销售玻璃卡与操作按钮不铺不透明底色，也不参与面板正文录制。
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AnimatedVisibility(visible = sold.isNotEmpty()) {
+                    val soldModifier = if (glassRenderer != null) {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .couiGlassPanel(
+                                backdrop = sheetGlass.backdrop,
+                                renderer = glassRenderer,
+                                dark = dark,
+                                shape = soldShape,
+                            )
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .background(colors.sheetContainer, RoundedCornerShape(14.dp))
+                    }
+                    Column(
+                        modifier = soldModifier
+                            .heightIn(max = 132.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "已销售：",
@@ -491,32 +539,35 @@ fun SellInventorySheet(
                             )
                         }
                     }
+                    }
+                }
+
+                // 底部固定操作栏：叠在面板正文之上，不铺底色，按钮使用面板正文录制源的原生模糊材质。
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SecondaryCapsuleButton(
+                        text = "取消",
+                        onClick = { close() },
+                        modifier = Modifier.weight(1f),
+                        backdrop = sheetGlass.backdrop,
+                    )
+                    PrimaryCapsuleButton(
+                        text = "确认",
+                        onClick = { confirmAll() },
+                        modifier = Modifier.weight(1f),
+                        enabled = pending.isNotEmpty() && !busy,
+                        backdrop = sheetGlass.backdrop,
+                    )
                 }
             }
-
-            // 底部固定操作栏：不随明细滚动，单手可达。
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SecondaryCapsuleButton(
-                    text = "取消",
-                    onClick = { close() },
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryCapsuleButton(
-                    text = "确认",
-                    onClick = { confirmAll() },
-                    modifier = Modifier.weight(1f),
-                    enabled = pending.isNotEmpty() && !busy,
-                )
-            }
-        }
-
         }
         }
     }
-
     // 自定义数量
     customTarget?.let { target ->
         val limit = customItem?.stock ?: target.total

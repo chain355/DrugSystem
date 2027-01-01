@@ -43,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -492,7 +493,7 @@ fun HistoryScreen(
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                                 Card(
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .fillMaxWidth()
                                         .padding(start = 16.dp, end = 16.dp),
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = colors.card),
@@ -500,14 +501,16 @@ fun HistoryScreen(
                                 ) {
                                     val scrollState = rememberScrollState()
                                     SideEffect { scrollStates[page] = scrollState }
+                                    // 内容超出页面时再给底部浮动栏预留滚动余量；内容较少时卡片只包住列表自身高度并贴顶。
+                                    val scrollable by remember { derivedStateOf { scrollState.maxValue > 0 } }
                                     Column(
                                         Modifier
-                                            .fillMaxSize()
+                                            .fillMaxWidth()
                                             .verticalScroll(scrollState)
                                             .padding(horizontal = 16.dp)
                                             .padding(
                                                 top = 4.dp,
-                                                bottom = if (selectMode) 120.dp else 104.dp,
+                                                bottom = if (scrollable) (if (selectMode) 120.dp else 104.dp) else 0.dp,
                                             ),
                                     ) {
                                         pageItems.forEachIndexed { index, item ->

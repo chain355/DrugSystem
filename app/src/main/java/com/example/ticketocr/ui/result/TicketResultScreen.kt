@@ -130,6 +130,7 @@ import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog as CouiDialog
 import com.itos.coui.textfield.UnderlinedTextField
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
@@ -275,6 +276,8 @@ fun TicketResultScreen(
     val glassBackdrop = rememberPageGlassBackdrop(colors.background)
     PageGlassBackdropSource(glassBackdrop)
     // 正文层录制给底部浮动按钮做原生模糊采样；按钮作为外层兄弟节点，避免自采样。
+    // 结果页内菜单/弹窗的材质源同样使用本页正文录制源，避免依赖 AppTheme 外层全屏录制源造成嵌套采样闪退。
+    ProvideCouiMenuBackdrop(backdrop = glassBackdrop.backdrop) {
     Box(Modifier.fillMaxSize().capturePageBlur(glassBackdrop.blur)) {
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         AppTopBar(
@@ -593,6 +596,7 @@ fun TicketResultScreen(
             }
         }
 
+    }
     }
 
     // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。
