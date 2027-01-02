@@ -79,6 +79,7 @@ import com.example.ticketocr.ui.components.TopBarOverflowButton
 import com.example.ticketocr.ui.components.ChevronIcon
 import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.ExitConfirmDialog
+import com.example.ticketocr.ui.components.PhotoStreamAppendButtons
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.PageGlassBackdropSource
 import com.example.ticketocr.ui.components.capturePageBlur
@@ -171,6 +172,10 @@ fun TableResultScreen(
     onDeleteImage: ((index: Int) -> Unit)? = null,
     /** 搜索跳转锚点文本：滚动到命中表卡并高亮命中行；null 表示无定位要求。 */
     anchor: String? = null,
+    /** 照片流最右侧「添加图片」：从系统相册选图后进入预览页。 */
+    onAddImage: (() -> Unit)? = null,
+    /** 照片流最右侧「再拍一张」：调用系统相机拍照后进入预览页。 */
+    onRetakePhoto: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     FramePerfLog.reset(context)
@@ -368,6 +373,13 @@ fun TableResultScreen(
                             }
                         }
                     }
+                }
+                if (!selectMode && (onAddImage != null || onRetakePhoto != null)) {
+                    PhotoStreamAppendButtons(
+                        backdrop = glassBackdrop.backdrop,
+                        onAddImage = onAddImage ?: {},
+                        onRetakePhoto = onRetakePhoto ?: {},
+                    )
                 }
             }
         }

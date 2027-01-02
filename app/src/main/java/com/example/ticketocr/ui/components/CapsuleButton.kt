@@ -1,6 +1,10 @@
 package com.example.ticketocr.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -115,4 +119,31 @@ fun DestructiveCapsuleButton(
         colors = CouiButtonDefaults.primaryColors(DeleteRed),
         backdrop = backdrop,
     )
+}
+
+/** 结果页照片流最右侧的追加入口：添加图片 / 再拍一张，均为 COUI 次级胶囊按钮。 */
+@Composable
+fun PhotoStreamAppendButtons(
+    backdrop: CouiBackdrop,
+    onAddImage: () -> Unit,
+    onRetakePhoto: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.width(132.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SecondaryCapsuleButton(
+            text = "添加图片",
+            onClick = onAddImage,
+            modifier = Modifier.fillMaxWidth(),
+            backdrop = backdrop,
+        )
+        SecondaryCapsuleButton(
+            text = "再拍一张",
+            onClick = onRetakePhoto,
+            modifier = Modifier.fillMaxWidth(),
+            backdrop = backdrop,
+        )
+    }
 }

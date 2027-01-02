@@ -1,15 +1,19 @@
 package com.example.ticketocr.ui.result
 
 import android.content.Intent
+import android.app.Activity
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
+import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.data.TicketRecord
 import com.example.ticketocr.export.DocxExporter
 import com.example.ticketocr.export.TicketTxtExporter
@@ -30,6 +35,7 @@ import com.example.ticketocr.ocr.Normalize
 import com.example.ticketocr.ui.components.ImportResultDialog
 import com.example.ticketocr.ui.components.InventoryCompanyDialog
 import com.example.ticketocr.ui.components.ModelDownloadDialog
+import com.example.ticketocr.ui.gallery.GalleryActivity
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.util.AnimUtil
 import com.example.ticketocr.util.CorrectionLog
@@ -51,7 +57,8 @@ class ResultActivity : ComponentActivity() {
     private var state by mutableStateOf<UiState>(UiState.Loading())
     private var dirty by mutableStateOf(false)
     // 当前编辑矩阵的可变引用，供刷新 / 删除图片后同步更新。
-    private var matrixState: androidx.compose.runtime.MutableState<List<List<MutableList<String>>>>? = null
+    private var matrixState: MutableState<List<List<MutableList<String>>>>? = null
+    private var tableDraftsState: MutableState<List<TableDraft>>? = null
     // 刷新重识别前的矩阵，用于比对提取结果是否发生变动。
     private var pendingOldMatrix: List<List<MutableList<String>>>? = null
     // 「导入库存」结论弹窗；非空即展示。
@@ -77,6 +84,19 @@ class ResultActivity : ComponentActivity() {
         data class Error(val message: String) : UiState
     }
 
+    /** 预览页追加识别完成后回到原结果页，重新读取落盘记录刷新页面。 */
+    private val appendPhotoLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val recordId = (state as? UiState.Success)?.record?.id
+            if (recordId != null) {
+                loadById(recordId)
+                Toast.makeText(this, "已添加并识别新照片", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val recordId = intent.getStringExtra(EXTRA_RECORD_ID)
@@ -92,11 +112,12 @@ class ResultActivity : ComponentActivity() {
                             contentAlignment = Alignment.Center,
                         ) { Text(s.message, color = Color(0xFFE5484D)) }
 
-                        is UiState.Success -> {
+                        is UiState.Success -> key(s.record.id, s.record.imagePaths.size, s.record.items.size) {
                             if (s.record.isTableOnly) {
-                                val draftsMem = remember(s.record.id) {
+                                val draftsMem = remember(s.record) {
                                     mutableStateOf(buildTableDrafts(s.record))
                                 }
+                                tableDraftsState = draftsMem
                                 TableResultScreen(
                                     title = getString(R.string.result),
                                     record = s.record,
@@ -111,9 +132,11 @@ class ResultActivity : ComponentActivity() {
                                     onExport = { exportTable(applyTableDrafts(s.record, draftsMem.value)) },
                                     onRefresh = { refreshRecognize() },
                                     onDeleteImage = { index -> removeTableImage(index, draftsMem.value) },
+                                    onAddImage = { launchAppendPhoto(autoPick = true) },
+                                    onRetakePhoto = { launchAppendPhoto(autoPick = false) },
                                 )
                             } else {
-                            val matrixMem = remember(s.record.id) { mutableStateOf(s.matrix) }
+                            val matrixMem = remember(s.record) { mutableStateOf(s.matrix) }
                             matrixState = matrixMem
                             TicketResultScreen(
                                 title = getString(R.string.result),
@@ -188,6 +211,8 @@ class ResultActivity : ComponentActivity() {
                                     }
                                     scheduleDraftSave(s.record.id, matrixMem.value)
                                 },
+                                onAddImage = { launchAppendPhoto(autoPick = true) },
+                                onRetakePhoto = { launchAppendPhoto(autoPick = false) },
                             )
                         }
                     }
@@ -239,6 +264,40 @@ class ResultActivity : ComponentActivity() {
         } else {
             recognize(paths)
         }
+    }
+
+    /**
+     * 从结果页发起追加照片：先静默保存当前未提交的编辑，再打开预览页自动拉起相册或系统相机；
+     * 预览页识别完成后回到本页刷新，新结果追加到末尾。
+     */
+    private fun launchAppendPhoto(autoPick: Boolean) {
+        val current = state as? UiState.Success ?: return
+        persistEditsBeforeAppend(current)
+        val mode = if (current.record.isTableOnly) ScanMode.TABLE else ScanMode.TICKET
+        val intent = Intent(this, GalleryActivity::class.java).apply {
+            putExtra(GalleryActivity.EXTRA_MODE, mode)
+            putExtra(GalleryActivity.EXTRA_APPEND_RECORD_ID, current.record.id)
+            if (autoPick) putExtra(GalleryActivity.EXTRA_AUTO_PICK, true)
+            else putExtra(GalleryActivity.EXTRA_AUTO_CAMERA, true)
+        }
+        appendPhotoLauncher.launch(intent)
+    }
+
+    /** 追加图片前把当前页面编辑落盘，避免返回刷新时丢掉已改内容。 */
+    private fun persistEditsBeforeAppend(current: UiState.Success) {
+        val app = application as TicketOcrApp
+        if (current.record.isTableOnly) {
+            val drafts = tableDraftsState?.value ?: buildTableDrafts(current.record)
+            val edited = applyTableDrafts(current.record, drafts)
+            runCatching { app.repository.update(edited) }
+        } else {
+            val matrix = matrixState?.value ?: current.matrix
+            val edited = MatrixSupport.applyMatrix(current.record, matrix)
+            runCatching { app.repository.update(edited) }
+        }
+        draftSaveJob?.cancel()
+        ResultDraftStore.clear(this, current.record.id)
+        dirty = false
     }
 
     /** 按记录 id 直接加载已落盘结果（相机页内识别成功后直入），不重跑 OCR。 */

@@ -116,6 +116,7 @@ import com.example.ticketocr.ui.components.DestructiveCapsuleButton
 import com.example.ticketocr.ui.components.CollapsibleSectionHeader
 import com.example.ticketocr.ui.components.ExitConfirmDialog
 import com.example.ticketocr.ui.components.FirstBatchDialog
+import com.example.ticketocr.ui.components.PhotoStreamAppendButtons
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.util.FirstBatchStore
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
@@ -180,6 +181,10 @@ fun TicketResultScreen(
     onBindTraceCodes: ((itemIndex: Int, drugIndex: Int, codes: List<String>) -> Unit)? = null,
     /** 搜索跳转锚点文本：滚动到命中药品卡并高亮；null 表示无定位要求。 */
     anchor: String? = null,
+    /** 照片流最右侧「添加图片」：从系统相册选图后进入预览页。 */
+    onAddImage: (() -> Unit)? = null,
+    /** 照片流最右侧「再拍一张」：调用系统相机拍照后进入预览页。 */
+    onRetakePhoto: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var traceBindTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -531,6 +536,15 @@ fun TicketResultScreen(
                                 Checkbox(checked = isSelected)
                             }
                         }
+                    }
+                }
+                if (!selectMode && (onAddImage != null || onRetakePhoto != null)) {
+                    item(key = "photo_append_actions") {
+                        PhotoStreamAppendButtons(
+                            backdrop = glassBackdrop.backdrop,
+                            onAddImage = onAddImage ?: {},
+                            onRetakePhoto = onRetakePhoto ?: {},
+                        )
                     }
                 }
             }

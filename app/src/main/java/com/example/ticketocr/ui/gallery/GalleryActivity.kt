@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,9 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -95,11 +95,19 @@ class GalleryActivity : ComponentActivity() {
         const val EXTRA_AUTO_CAMERA = "extra_auto_camera"
         /** 绑定模式回传给票据结果页 / 库存编辑面板的追溯码列表。 */
         const val EXTRA_RESULT_TRACE_CODES = "extra_result_trace_codes"
+        /** 追加识别：把新照片识别结果并入既有票据 / 表格记录末尾。 */
+        const val EXTRA_APPEND_RECORD_ID = "extra_append_record_id"
+        /** 追加识别：把新照片识别结果并入既有追溯码合集末尾。 */
+        const val EXTRA_APPEND_SESSION_ID = "extra_append_session_id"
+        /** 空预览页进入时自动拉起系统相册选图。 */
+        const val EXTRA_AUTO_PICK = "extra_auto_pick"
     }
 
     private val paths = mutableStateListOf<String>()
     private lateinit var mode: ScanMode
     private var traceBind = false
+    private var appendRecordId: String? = null
+    private var appendSessionId: String? = null
 
     /** 本次系统相机拍照的目标文件；回调成功后写入 paths。 */
     private var pendingCapture: File? = null
@@ -158,8 +166,11 @@ class GalleryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         mode = intent.getSerializableExtra(EXTRA_MODE) as? ScanMode ?: ScanMode.TICKET
         traceBind = intent.getBooleanExtra(EXTRA_TRACE_BIND, false)
+        appendRecordId = intent.getStringExtra(EXTRA_APPEND_RECORD_ID)
+        appendSessionId = intent.getStringExtra(EXTRA_APPEND_SESSION_ID)
         paths.addAll(intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty())
         val autoCamera = intent.getBooleanExtra(EXTRA_AUTO_CAMERA, false)
+        val autoPick = intent.getBooleanExtra(EXTRA_AUTO_PICK, false)
 
         setContent {
             AppTheme {
@@ -198,8 +209,8 @@ class GalleryActivity : ComponentActivity() {
                         // 不参与录制，也不会反过来采样到自己。
                         Box(Modifier.fillMaxSize().capturePageBlur(pageBlur)) {
                             Box(Modifier.fillMaxSize().background(colors.background))
-                            LazyVerticalStaggeredGrid(
-                                columns = StaggeredGridCells.Fixed(2),
+                            // 拍照预览统一为一行单图列表：每张照片独占一行，便于逐张核对与删除。
+                            LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
@@ -207,8 +218,7 @@ class GalleryActivity : ComponentActivity() {
                                     top = innerPadding.calculateTopPadding() + 12.dp,
                                     bottom = 176.dp + innerPadding.calculateBottomPadding(),
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalItemSpacing = 12.dp,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 itemsIndexed(paths) { index, path ->
                                     GalleryItem(
@@ -297,7 +307,13 @@ class GalleryActivity : ComponentActivity() {
                 }
             }
         }
-        if (autoCamera && paths.isEmpty()) {
+        if (autoPick) {
+            window.decorView.post {
+                pickLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
+        } else if (autoCamera && paths.isEmpty()) {
             window.decorView.post { launchCamera() }
         }
     }
@@ -346,12 +362,33 @@ class GalleryActivity : ComponentActivity() {
         recognizeProgress = 0
         stage = ""
         val bindMode = traceBind && mode == ScanMode.BARCODE
-        // 扫追溯码：点下“开始识别”的同一刻就把销库存面板拉起，识别在后台并行跑；绑定流程除外。
-        if (mode == ScanMode.BARCODE && !bindMode) showSellSheet = true
+        val appendSession = appendSessionId
+        val appendRecord = appendRecordId
+        // 扫追溯码：点下“开始识别”的同一刻就把销库存面板拉起，识别在后台并行跑；绑定流程与追加识别除外。
+        if (mode == ScanMode.BARCODE && !bindMode && appendSession == null) showSellSheet = true
         lifecycleScope.launch {
             val result = runCatching {
                 when (mode) {
                     ScanMode.BARCODE -> {
+                        if (appendSession != null && !bindMode) {
+                            val session = ScanRecognizer.recognizeAndAppend(
+                                app = app,
+                                sessionId = appendSession,
+                                paths = paths,
+                            ) { p, s ->
+                                recognizeProgress = p
+                                stage = s
+                            }
+                            withContext(Dispatchers.Main) {
+                                recognizing = false
+                                if (session == null) {
+                                    throw IllegalStateException("原扫码记录不存在或已清理")
+                                }
+                                setResult(Activity.RESULT_OK)
+                                finish()
+                            }
+                            return@launch
+                        }
                         val session = ScanRecognizer.recognize(
                             app = app,
                             paths = paths,
@@ -382,9 +419,26 @@ class GalleryActivity : ComponentActivity() {
                             app = app,
                             paths = paths,
                             force = false,
+                            forcedTableOnly = if (appendRecord != null) mode == ScanMode.TABLE else null,
                         ) { p, s ->
                             recognizeProgress = p
                             stage = s
+                        }
+                        if (appendRecord != null) {
+                            withContext(Dispatchers.IO) {
+                                val existing = app.repository.get(appendRecord)
+                                    ?: throw IllegalStateException("原结果记录不存在或已清理")
+                                val merged = RecognizeCoordinator.appendRecord(existing, record)
+                                app.repository.update(merged)
+                                // 临时新记录已并入原记录，清掉避免历史列表多出一条重复项。
+                                app.repository.delete(record.id)
+                            }
+                            withContext(Dispatchers.Main) {
+                                recognizing = false
+                                setResult(Activity.RESULT_OK)
+                                finish()
+                            }
+                            return@launch
                         }
                         withContext(Dispatchers.Main) {
                             startActivity(
@@ -441,7 +495,7 @@ class GalleryActivity : ComponentActivity() {
                 contentDescription = "票据照片",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp + 36.dp * (path.length % 3)),
+                    .aspectRatio(4f / 3f),
                 contentScale = ContentScale.Crop,
             )
             Box(

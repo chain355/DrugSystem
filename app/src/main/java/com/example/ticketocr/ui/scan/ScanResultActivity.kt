@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,6 +65,7 @@ import coil.compose.AsyncImage
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanCode
+import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.data.ScanPurpose
 import com.example.ticketocr.data.ScanSession
 import com.example.ticketocr.model.AppModel
@@ -82,11 +84,13 @@ import com.example.ticketocr.ui.components.ExitConfirmDialog
 import com.example.ticketocr.ui.components.ModelDownloadDialog
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.PageGlassBackdropSource
+import com.example.ticketocr.ui.components.PhotoStreamAppendButtons
 import com.example.ticketocr.ui.components.capturePageBlur
 import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.result.RecognizeLoadingPanel
+import com.example.ticketocr.ui.gallery.GalleryActivity
 import com.example.ticketocr.ui.theme.AppTheme
 import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.AnimUtil
@@ -139,6 +143,23 @@ class ScanResultActivity : ComponentActivity() {
     private var pendingAddPhoto by mutableStateOf<Int?>(null)
     private var modelDialogMissing by mutableStateOf<List<AppModel>>(emptyList())
     private var pendingModelAction by mutableStateOf<(() -> Unit)?>(null)
+
+    /** 预览页追加识别完成后回到本结果页，重新读取合集刷新照片条与码列表。 */
+    private val appendPhotoLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val sessionId = (state as? UiState.Success)?.session?.id ?: return@registerForActivityResult
+            val refreshed = (application as TicketOcrApp).scanRepository.getSession(sessionId)
+            if (refreshed != null) {
+                codesDraft = refreshed.codes
+                dirty = false
+                state = UiState.Success(refreshed)
+                currentPhoto = (refreshed.imagePaths.size - 1).coerceAtLeast(0)
+                Toast.makeText(this, "已添加并识别新照片", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     private sealed interface UiState {
         data class Loading(val progress: Int = 0, val stage: String = "") : UiState
@@ -208,6 +229,8 @@ class ScanResultActivity : ComponentActivity() {
                         },
                         onDeleteCode = { pendingDeleteIndex = it },
                         onRequestAddPhoto = { pendingAddPhoto = it },
+                        onAddImage = if (bindMode) null else { { launchAppendPhoto(autoPick = true) } },
+                        onRetakePhoto = if (bindMode) null else { { launchAppendPhoto(autoPick = false) } },
                         onSave = { saveEdits() },
                         onRefresh = { refresh() },
                         onExport = { exportXlsx() },
@@ -261,6 +284,24 @@ class ScanResultActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** 从结果页发起追加照片：先静默保存当前码值编辑，再进预览页自动拉起相册或系统相机。 */
+    private fun launchAppendPhoto(autoPick: Boolean) {
+        val current = state as? UiState.Success ?: return
+        if (dirty) {
+            (application as TicketOcrApp).scanRepository.updateCodes(
+                current.session.id, codesDraft.map { it.value },
+            )
+            dirty = false
+        }
+        val intent = Intent(this, GalleryActivity::class.java).apply {
+            putExtra(GalleryActivity.EXTRA_MODE, ScanMode.BARCODE)
+            putExtra(GalleryActivity.EXTRA_APPEND_SESSION_ID, current.session.id)
+            if (autoPick) putExtra(GalleryActivity.EXTRA_AUTO_PICK, true)
+            else putExtra(GalleryActivity.EXTRA_AUTO_CAMERA, true)
+        }
+        appendPhotoLauncher.launch(intent)
     }
 
     /** 手动补录一条追溯码归属到指定照片；写入成功后回写合集并刷新列表。 */
@@ -495,6 +536,8 @@ private fun SuccessScreen(
     onCodeChange: (Int, String) -> Unit,
     onDeleteCode: (Int) -> Unit,
     onRequestAddPhoto: (Int) -> Unit,
+    onAddImage: (() -> Unit)? = null,
+    onRetakePhoto: (() -> Unit)? = null,
     onSave: () -> Unit,
     onRefresh: () -> Unit,
     onExport: () -> Unit,
@@ -709,6 +752,13 @@ private fun SuccessScreen(
                         }
                     }
                     }
+                }
+                if (!selectMode && !bindMode && (onAddImage != null || onRetakePhoto != null)) {
+                    PhotoStreamAppendButtons(
+                        backdrop = glassBackdrop.backdrop,
+                        onAddImage = onAddImage ?: {},
+                        onRetakePhoto = onRetakePhoto ?: {},
+                    )
                 }
             }
         }

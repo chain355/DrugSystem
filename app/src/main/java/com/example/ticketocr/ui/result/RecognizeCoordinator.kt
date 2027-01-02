@@ -64,6 +64,8 @@ object RecognizeCoordinator {
         app: TicketOcrApp,
         paths: List<String>,
         force: Boolean,
+        /** 追加到既有结果页时按原页面类型强制整理：true 表格、false 票据；null 自动判别。 */
+        forcedTableOnly: Boolean? = null,
         onProgress: (Int, String) -> Unit,
     ): TicketRecord {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -115,7 +117,7 @@ object RecognizeCoordinator {
                 val looksReceipt = localFields["供应商"].orEmpty().isNotBlank() ||
                     hasReceiptRows(localReceipt.rows)
                 var fused: OcrPage = localPage
-                if (composite != null && looksReceipt) {
+                if (composite != null && looksReceipt && forcedTableOnly != true) {
                     composite.recognizeCloud(file)?.let { cloudPage ->
                         fused = composite.fuse(cloudPage, localPage)
                     }
@@ -145,7 +147,7 @@ object RecognizeCoordinator {
         }
 
         // 任一图识别到公司名称即按票据整理；全部无公司名才按普通表格提取。
-        val tableOnly = perImages.none { it.hasSupplier }
+        val tableOnly = forcedTableOnly ?: perImages.none { it.hasSupplier }
 
         val record = if (tableOnly) {
             buildTableRecord(app, perImages, files.size)
@@ -155,6 +157,40 @@ object RecognizeCoordinator {
         OcrDebugLog.flush(context)
         record
         }
+    }
+
+    /**
+     * 把追加照片的识别结果并入原结果页记录的末尾：
+     * 照片、分图结果、合并行与 Markdown 均按原顺序追加，保持原记录 id 与类型不变。
+     */
+    fun appendRecord(existing: TicketRecord, addition: TicketRecord): TicketRecord {
+        val items = existing.items + addition.items
+        val rows = existing.rows + addition.rows
+        val fields = existing.fields + addition.fields
+        val rawText = listOf(existing.rawText, addition.rawText)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        val imagePaths = existing.imagePaths + addition.imagePaths
+        val imageHashes = existing.imageHashes + addition.imageHashes
+        val header = if (existing.isTableOnly) existing.header else ReceiptParser.HEADER
+        val markdown = if (existing.isTableOnly) {
+            MarkdownBuilder.buildTables(items.map { it.header to it.rows }, items.size)
+        } else {
+            MarkdownBuilder.build(
+                ParsedReceipt(rawText = rawText, fields = fields, header = header, rows = rows),
+                items.size,
+            )
+        }
+        return existing.copy(
+            imagePaths = imagePaths,
+            rawText = rawText,
+            fields = fields,
+            header = header,
+            rows = rows,
+            markdown = markdown,
+            imageHashes = imageHashes,
+            items = items,
+        )
     }
 
     /** 票据模式：品名对照内置药品库标准化，合并字段与明细行。 */

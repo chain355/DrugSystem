@@ -40,6 +40,27 @@ object ScanRecognizer {
         app.scanRepository.saveBatch(paths, codes, purpose)
     }
 
+    /**
+     * 对追加照片解码追溯码，并把新照片与新码续接到既有合集末尾。
+     * 原合集不存在时返回 null。
+     */
+    suspend fun recognizeAndAppend(
+        app: TicketOcrApp,
+        sessionId: String,
+        paths: List<String>,
+        onProgress: (Int, String) -> Unit,
+    ): ScanSession? = withContext(Dispatchers.IO) {
+        app.ocrEngine.ensureInitialized()
+        val total = paths.size.coerceAtLeast(1)
+        val codes = mutableListOf<Pair<String, Int>>()
+        paths.forEachIndexed { index, path ->
+            onProgress((index * 100) / total, "${index + 1}/$total")
+            decodeWithFallback(app, path).forEach { codes += it to index }
+        }
+        onProgress(100, "$total/$total")
+        app.scanRepository.appendBatch(sessionId, paths, codes)
+    }
+
     /** 本地优先：ZXing 解码 + 本地 OCR 抽码合并；本地为空才调云端兜底，结果合并去重。 */
     private suspend fun decodeWithFallback(app: TicketOcrApp, path: String): List<String> {
         val file = File(path)

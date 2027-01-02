@@ -56,6 +56,48 @@ class ScanRepository(private val context: Context) {
         return session
     }
 
+    /**
+     * 向既有合集末尾追加一批照片与解码结果：新照片续接在原照片之后，
+     * 新码按批次内相对下标映射到合集末尾，跳过与既有码重复的值。
+     */
+    fun appendBatch(
+        sessionId: String,
+        paths: List<String>,
+        codes: List<Pair<String, Int>>,
+    ): ScanSession? {
+        val session = sessions.firstOrNull { it.id == sessionId } ?: return null
+        val baseIndex = session.imagePaths.size
+        val imgDir = File(imagesDir, sessionId).apply { mkdirs() }
+        val appendedPaths = paths.mapIndexed { offset, src ->
+            val srcFile = File(src)
+            val ext = srcFile.extension.ifBlank { "jpg" }
+            val dst = File(imgDir, "${baseIndex + offset}.$ext")
+            val copied = runCatching {
+                if (srcFile.exists()) srcFile.copyTo(dst, overwrite = true)
+                dst.exists()
+            }.getOrDefault(false)
+            if (copied) {
+                deleteIfCacheTemp(srcFile)
+                dst.absolutePath
+            } else src
+        }
+        val seen = session.codes.map { it.value.trim() }.toMutableSet()
+        val appendedCodes = mutableListOf<ScanCode>()
+        codes.forEach { (value, localIndex) ->
+            val v = value.trim()
+            if (v.isNotEmpty() && seen.add(v)) {
+                appendedCodes.add(ScanCode(v, System.currentTimeMillis(), baseIndex + localIndex))
+            }
+        }
+        val updated = session.copy(
+            imagePaths = session.imagePaths + appendedPaths,
+            codes = session.codes + appendedCodes,
+        )
+        sessions[sessions.indexOf(session)] = updated
+        persist()
+        return updated
+    }
+
     /** 把合集照片复制到 `images/<合集id>/`；源图缺失时回退原路径，保证记录不丢。 */
     private fun persistImages(sessionId: String, paths: List<String>): List<String> {
         val imgDir = File(imagesDir, sessionId).apply { mkdirs() }
