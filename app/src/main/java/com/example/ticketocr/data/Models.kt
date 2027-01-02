@@ -49,6 +49,8 @@ data class ItemResult(
     /** 表格模式：该路被用户在结果页删除（不再展示、不参与导出）；至少保留一路。 */
     val localDropped: Boolean = false,
     val cloudDropped: Boolean = false,
+    /** 各药品列绑定的追溯码，与 rows/药品列下标对齐；空列表表示无码，旧记录缺省为空。 */
+    val traceCodes: List<List<String>> = emptyList(),
 )
 
 /**

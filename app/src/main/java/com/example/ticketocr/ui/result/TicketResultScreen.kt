@@ -1,7 +1,11 @@
 package com.example.ticketocr.ui.result
 
+import android.app.Activity
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -93,6 +97,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ticketocr.R
 import com.example.ticketocr.data.FuzzyHint
+import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.data.TicketRecord
 import com.example.ticketocr.ocr.CompanyDictionary
 import com.example.ticketocr.ocr.DrugDictionary
@@ -117,8 +122,10 @@ import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.PageGlassBackdropSource
 import com.example.ticketocr.ui.components.capturePageBlur
 import com.example.ticketocr.ui.components.rememberPageGlassBackdrop
+import com.example.ticketocr.ui.gallery.GalleryActivity
 import com.example.ticketocr.ui.viewer.ImageViewerActivity
 import com.example.ticketocr.util.FramePerfLog
+import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.checkbox.Checkbox
 import com.itos.coui.menu.CouiMenuAnchor
 import com.itos.coui.menu.CouiMenuItem
@@ -169,10 +176,33 @@ fun TicketResultScreen(
     onImportInventory: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     onDeleteImage: ((itemIndex: Int) -> Unit)? = null,
+    /** 西药明细卡「添加追溯码」：扫码返回后把码值并入指定分图 / 药品列。 */
+    onBindTraceCodes: ((itemIndex: Int, drugIndex: Int, codes: List<String>) -> Unit)? = null,
     /** 搜索跳转锚点文本：滚动到命中药品卡并高亮；null 表示无定位要求。 */
     anchor: String? = null,
 ) {
     val context = LocalContext.current
+    var traceBindTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val traceCodeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val target = traceBindTarget
+        traceBindTarget = null
+        if (result.resultCode == Activity.RESULT_OK && target != null) {
+            val codes = result.data
+                ?.getStringArrayListExtra(GalleryActivity.EXTRA_RESULT_TRACE_CODES)
+                .orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (codes.isEmpty()) {
+                Toast.makeText(context, "未识别到追溯码", Toast.LENGTH_SHORT).show()
+            } else {
+                onBindTraceCodes?.invoke(target.first, target.second, codes)
+                Toast.makeText(context, "已绑定 ${codes.size} 个追溯码", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     FramePerfLog.reset(context)
     FramePerfLog.d("page", "进入结果页 票据数=${matrix.size}")
     DisposableEffect(Unit) {
@@ -588,6 +618,20 @@ fun TicketResultScreen(
                                     onCellChange = { fieldIndex, value, live ->
                                         onCellChange?.invoke(itemIndex, di, fieldIndex, value, live)
                                     },
+                                    traceCodes = MatrixSupport.traceCodesOf(col),
+                                    onAddTraceCode = if (
+                                        editable && onBindTraceCodes != null && !MatrixSupport.isHerb(col)
+                                    ) {
+                                        {
+                                            traceBindTarget = itemIndex to di
+                                            traceCodeLauncher.launch(
+                                                Intent(context, GalleryActivity::class.java)
+                                                    .putExtra(GalleryActivity.EXTRA_MODE, ScanMode.BARCODE)
+                                                    .putExtra(GalleryActivity.EXTRA_TRACE_BIND, true)
+                                                    .putExtra(GalleryActivity.EXTRA_AUTO_CAMERA, true)
+                                            )
+                                        }
+                                    } else null,
                                 )
                             }
                         }
@@ -791,6 +835,8 @@ private fun DrugCard(
     highlight: Boolean = false,
     inventorySpecsOf: (String) -> List<String> = { emptyList() },
     onCellChange: ((fieldIndex: Int, value: String, live: Boolean) -> Unit)?,
+    traceCodes: List<String> = emptyList(),
+    onAddTraceCode: (() -> Unit)? = null,
 ) {
     val colors = CouiTheme.colorScheme
     // 饮片 / 成药判定随药名编辑实时重算：饮片显示产地，成药切换为生产厂商（必填）。
@@ -865,6 +911,26 @@ private fun DrugCard(
                         onCommit = { value -> onCellChange?.invoke(fieldIndex, value, false) },
                     )
                 }
+            }
+            if (onAddTraceCode != null) {
+                Spacer(Modifier.height(8.dp))
+                if (traceCodes.isNotEmpty()) {
+                    Text(
+                        text = "已绑定 ${traceCodes.size} 个追溯码",
+                        fontSize = 11.sp,
+                        color = colors.accent,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+                // 卡片正文参与整页模糊录制，不能再用整页采样源，否则会自采样；
+                // 用药品卡自身底色作为局部源，COUI 原生按钮的玻璃表面与按压反馈照常生效。
+                val cardBackdrop = rememberCouiBackdrop(drawSource = { drawRect(colors.card) })
+                PrimaryCapsuleButton(
+                    text = "添加追溯码",
+                    onClick = onAddTraceCode,
+                    modifier = Modifier.fillMaxWidth(),
+                    backdrop = cardBackdrop,
+                )
             }
         }
     }

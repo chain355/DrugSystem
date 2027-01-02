@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -60,6 +61,7 @@ import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ocr.CompanyDictionary
 import com.example.ticketocr.ocr.DrugDictionary
 import com.example.ticketocr.ui.components.AppTopBar
+import com.example.ticketocr.ui.components.CodedTag
 import com.example.ticketocr.ui.components.CollapsibleSectionHeader
 import com.example.ticketocr.ui.components.StickyHeaderBackground
 import com.example.ticketocr.ui.components.rememberAppBackdrop
@@ -541,12 +543,20 @@ private fun ExpiryStockRow(
                 if (!item.herb && item.manufacturer.isNotBlank()) add(CompanyNames.shortName(item.manufacturer))
                 if (item.supplier.isNotBlank()) add("供货商 " + CompanyNames.shortName(item.supplier))
             }
-            Text(
-                companies.joinToString(" · ").ifBlank { "未填写来源" },
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    companies.joinToString(" · ").ifBlank { "未填写来源" },
+                    modifier = Modifier.weight(1f, fill = false),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.hasCodes) {
+                    CodedTag(Modifier.padding(start = 6.dp))
+                }
+            }
             Text(
                 listOfNotNull(
                     item.spec.takeIf { it.isNotBlank() },
@@ -624,13 +634,23 @@ private fun DrugStockCard(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            companies.joinToString(" · ").ifBlank { "未填写来源" },
+                        Row(
                             modifier = Modifier.weight(1f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSurfaceVariant,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                companies.joinToString(" · ").ifBlank { "未填写来源" },
+                                modifier = Modifier.weight(1f, fill = false),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.hasCodes) {
+                                CodedTag(Modifier.padding(start = 6.dp))
+                            }
+                        }
                         StockEditIcon(item.name) { onEdit(item) }
                     }
                     // 第二行：规格 + 进货价（统一两位小数并带单位）。

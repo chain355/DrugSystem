@@ -1,5 +1,10 @@
 package com.example.ticketocr.ui.inventory
 
+import android.app.Activity
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,15 +27,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.SecondaryCapsuleButton
 import com.example.ticketocr.ui.components.rememberAppBackdrop
 import com.example.ticketocr.ui.components.SheetGlassBox
+import com.example.ticketocr.ui.gallery.GalleryActivity
 import androidx.compose.foundation.background
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.sheet.BottomSheet as CouiBottomSheet
@@ -53,6 +61,7 @@ fun InventoryEditSheet(
 ) {
     val colors = CouiTheme.colorScheme
     val dark = CouiTheme.isDark
+    val context = LocalContext.current
     val backdrop = rememberAppBackdrop()
     val sheetVisible = remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -82,7 +91,34 @@ fun InventoryEditSheet(
     var cost by remember(item) { mutableStateOf(numText(item.costPrice)) }
     var retail50 by remember(item) { mutableStateOf(numText(item.retail50)) }
     var retail10 by remember(item) { mutableStateOf(numText(item.retail10)) }
+    var codes by remember(item) { mutableStateOf(item.codes.distinct()) }
     var error by remember { mutableStateOf("") }
+
+    val traceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val incoming = result.data
+            ?.getStringArrayListExtra(GalleryActivity.EXTRA_RESULT_TRACE_CODES)
+            .orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (incoming.isEmpty()) {
+            Toast.makeText(context, "未识别到追溯码", Toast.LENGTH_SHORT).show()
+        } else {
+            codes = (codes + incoming).distinct()
+            Toast.makeText(context, "已绑定 ${incoming.distinct().size} 个追溯码", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchTraceBind() {
+        traceLauncher.launch(
+            Intent(context, GalleryActivity::class.java)
+                .putExtra(GalleryActivity.EXTRA_MODE, ScanMode.BARCODE)
+                .putExtra(GalleryActivity.EXTRA_TRACE_BIND, true)
+                .putExtra(GalleryActivity.EXTRA_AUTO_CAMERA, true)
+        )
+    }
 
     fun buildEdited(): InventoryRepository.Item? {
         val stockValue = stock.trim().toDoubleOrNull()
@@ -122,10 +158,17 @@ fun InventoryEditSheet(
             costPrice = costValue,
             retail50 = r50,
             retail10 = r10,
+            codes = if (herb) emptyList() else codes.distinct(),
         )
     }
 
     val unit = if (herb) "kg" else "盒"
+    val showAddTraceButton = !herb && codes.isEmpty()
+    val bottomInset = when {
+        showAddTraceButton -> 158.dp
+        !herb && codes.isNotEmpty() -> 108.dp
+        else -> 76.dp
+    }
     CouiBottomSheet(
         visible = sheetVisible,
         onDismissRequest = { requestClose() },
@@ -153,7 +196,7 @@ fun InventoryEditSheet(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
         ) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 76.dp),
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottomInset),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SheetField("药品名称", name, { name = it })
@@ -201,28 +244,48 @@ fun InventoryEditSheet(
             }
         }
         }
-        Row(
+        Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SecondaryCapsuleButton(
-                "取消",
-                onClick = { requestClose() },
-                modifier = Modifier.weight(1f),
-                backdrop = sheetBackdrop,
-            )
-            PrimaryCapsuleButton(
-                "保存",
-                onClick = {
-                    buildEdited()?.let {
-                        onSave(it)
-                        requestClose()
-                    }
-                },
-                enabled = name.isNotBlank(),
-                modifier = Modifier.weight(1f),
-                backdrop = sheetBackdrop,
-            )
+            if (showAddTraceButton) {
+                PrimaryCapsuleButton(
+                    "添加追溯码",
+                    onClick = { launchTraceBind() },
+                    modifier = Modifier.fillMaxWidth(),
+                    backdrop = sheetBackdrop,
+                )
+            } else if (!herb && codes.isNotEmpty()) {
+                Text(
+                    "已绑定 ${codes.size} 个追溯码",
+                    fontSize = 12.sp,
+                    color = colors.accent,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SecondaryCapsuleButton(
+                    "取消",
+                    onClick = { requestClose() },
+                    modifier = Modifier.weight(1f),
+                    backdrop = sheetBackdrop,
+                )
+                PrimaryCapsuleButton(
+                    "保存",
+                    onClick = {
+                        buildEdited()?.let {
+                            onSave(it)
+                            requestClose()
+                        }
+                    },
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                    backdrop = sheetBackdrop,
+                )
+            }
         }
         }
     }

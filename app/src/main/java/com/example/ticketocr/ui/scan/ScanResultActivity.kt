@@ -1,5 +1,7 @@
 package com.example.ticketocr.ui.scan
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -62,6 +64,7 @@ import coil.compose.AsyncImage
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanCode
+import com.example.ticketocr.data.ScanPurpose
 import com.example.ticketocr.data.ScanSession
 import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelStore
@@ -117,7 +120,12 @@ class ScanResultActivity : ComponentActivity() {
         const val EXTRA_PATHS = "extra_paths"
         /** 搜索跳转带来的定位锚点码值：进入后滚动到该码行并高亮。 */
         const val EXTRA_ANCHOR_CODE = "extra_anchor_code"
+        /** 绑定模式：底部「销库存」换为「绑定追溯码」，返回时把当前码值回传给调用方。 */
+        const val EXTRA_BIND_TRACE = "extra_bind_trace"
+        const val EXTRA_RESULT_CODES = "extra_result_codes"
     }
+
+    private var bindMode = false
 
     private var state by mutableStateOf<UiState>(UiState.Loading())
     private var codesDraft by mutableStateOf<List<ScanCode>>(emptyList())
@@ -143,6 +151,7 @@ class ScanResultActivity : ComponentActivity() {
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
         val paths = intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty()
         anchorCode = intent.getStringExtra(EXTRA_ANCHOR_CODE)
+        bindMode = intent.getBooleanExtra(EXTRA_BIND_TRACE, false)
 
         if (paths.isNotEmpty()) {
             recognize(paths)
@@ -202,7 +211,11 @@ class ScanResultActivity : ComponentActivity() {
                         onSave = { saveEdits() },
                         onRefresh = { refresh() },
                         onExport = { exportXlsx() },
-                        onBack = { finish() },
+                        onBack = {
+                            if (bindMode) returnBindCodes(save = false) else finish()
+                        },
+                        bindMode = bindMode,
+                        onBindConfirm = { returnBindCodes(save = true) },
                     )
                 }
 
@@ -286,7 +299,11 @@ class ScanResultActivity : ComponentActivity() {
                         decodeWithFallback(app, path).forEach { codes += it to index }
                     }
                     updateLoading(100, "${paths.size}/${paths.size}")
-                    app.scanRepository.saveBatch(paths, codes)
+                    app.scanRepository.saveBatch(
+                        paths,
+                        codes,
+                        if (bindMode) ScanPurpose.BIND else ScanPurpose.NORMAL,
+                    )
                 }
             }
             result.onSuccess { session ->
@@ -412,6 +429,29 @@ class ScanResultActivity : ComponentActivity() {
         Toast.makeText(this, "已删除该条记录", Toast.LENGTH_SHORT).show()
     }
 
+    /** 绑定模式返回当前码值给调用方（票据结果页 / 库存编辑面板）。 */
+    private fun returnBindCodes(save: Boolean) {
+        val values = codesDraft
+            .map { it.value.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (save) {
+            (state as? UiState.Success)?.let { current ->
+                (application as TicketOcrApp).scanRepository.updateCodes(
+                    current.session.id,
+                    codesDraft.map { it.value },
+                )
+            }
+            dirty = false
+        }
+        setResult(
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(EXTRA_RESULT_CODES, ArrayList(values)),
+        )
+        finish()
+        AnimUtil.exitBack(this)
+    }
+
     private fun exportXlsx() {
         val current = (state as? UiState.Success) ?: return
         // 先落盘未保存的码值编辑，再按最新合集导出。
@@ -429,6 +469,10 @@ class ScanResultActivity : ComponentActivity() {
     }
 
     override fun onBackPressed() {
+        if (bindMode && state is UiState.Success) {
+            returnBindCodes(save = false)
+            return
+        }
         super.onBackPressed()
         AnimUtil.exitBack(this)
     }
@@ -455,6 +499,8 @@ private fun SuccessScreen(
     onRefresh: () -> Unit,
     onExport: () -> Unit,
     onBack: () -> Unit,
+    bindMode: Boolean = false,
+    onBindConfirm: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = CouiTheme.colorScheme
@@ -723,6 +769,18 @@ private fun SuccessScreen(
                     backdrop = glassBackdrop.backdrop,
                 )
             }
+        } else if (bindMode) {
+            PrimaryCapsuleButton(
+                text = "绑定追溯码（${codes.size}）",
+                enabled = codes.isNotEmpty(),
+                onClick = onBindConfirm,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                backdrop = glassBackdrop.backdrop,
+            )
         } else {
             PrimaryCapsuleButton(
                 text = "销库存",

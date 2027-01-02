@@ -28,6 +28,35 @@ object MatrixSupport {
     const val F_ORIGIN = 16
     const val F_SUPPLIER = 13
 
+    /** 模板第 21 列「药品追溯码(UDI)」：一个单元格内可存多个 20 位追溯码（换行分隔）。 */
+    const val F_TRACE = 20
+    const val TRACE_SEPARATOR = "\n"
+
+    /** 解析矩阵中的追溯码单元格，兼容旧数据里的「无」与中英文逗号 / 换行分隔。 */
+    fun parseTraceCodes(raw: String?): List<String> =
+        raw.orEmpty()
+            .split('\n', '，', ',', '；', ';', ' ', '\t')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "无" }
+            .distinct()
+
+    fun traceCodesOf(col: List<String>): List<String> =
+        parseTraceCodes(col.getOrElse(F_TRACE) { "" })
+
+    fun formatTraceCodes(codes: List<String>): String =
+        codes.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(TRACE_SEPARATOR)
+
+    /** 把新识别的追溯码并入该药品列（已存在的码去重保序）。 */
+    fun withTraceCodes(oldCol: List<String>, newCodes: List<String>): MutableList<String> {
+        val col = oldCol.toMutableList()
+        while (col.size <= F_TRACE) col.add("")
+        val merged = (parseTraceCodes(col[F_TRACE]) + newCodes.map { it.trim() })
+            .filter { it.isNotEmpty() }
+            .distinct()
+        col[F_TRACE] = formatTraceCodes(merged)
+        return col
+    }
+
     /** 输入框字典绑定类型：药名字典 / 企业字典 / 普通文本。 */
     enum class FieldKind { NAME, COMPANY, PLAIN }
 
@@ -225,10 +254,14 @@ object MatrixSupport {
             } else {
                 item.rows
             }
-            rows.map { row ->
+            rows.mapIndexed { rowIndex, row ->
                 val map = rowToMap(record.header, row)
-                val col = TemplateModel.COLUMNS.map { column ->
-                    TemplateModel.valueFor(column, map, item.fields).ifBlank { "无" }
+                val col = TemplateModel.COLUMNS.mapIndexed { columnIndex, column ->
+                    if (columnIndex == F_TRACE) {
+                        formatTraceCodes(item.traceCodes.getOrElse(rowIndex) { emptyList() })
+                    } else {
+                        TemplateModel.valueFor(column, map, item.fields).ifBlank { "无" }
+                    }
                 }.toMutableList()
                 // 有效期年份超出当前年~+5 窗口（OCR 误识）时清空，交人工填写。
                 if (F_EXPIRY in col.indices && !Normalize.isValidExpiryDate(col[F_EXPIRY])) {
@@ -250,7 +283,8 @@ object MatrixSupport {
         val survivors = drugCols.filterIndexed { i, _ -> i != deleteIndex }
             .map { it.toMutableList() }
         removed.forEachIndexed { f, v ->
-            if (isBlankValue(v) || f == F_SUPPLIER) return@forEachIndexed
+            // 追溯码绑定到具体药品个体，不随被删药品回填给其它药品。
+            if (isBlankValue(v) || f == F_SUPPLIER || f == F_TRACE) return@forEachIndexed
             survivors.forEach { col ->
                 if (f in col.indices && isBlankValue(col[f])) col[f] = v
             }
@@ -324,7 +358,14 @@ object MatrixSupport {
                 imageHash = item.imageHash,
                 fields = newFields,
                 rows = newRows,
+                header = item.header,
+                headerSpans = item.headerSpans,
                 originalCells = item.originalCells,
+                cloudRows = item.cloudRows,
+                cloudHeader = item.cloudHeader,
+                localDropped = item.localDropped,
+                cloudDropped = item.cloudDropped,
+                traceCodes = drugCols.map { traceCodesOf(it) },
             )
         }
 

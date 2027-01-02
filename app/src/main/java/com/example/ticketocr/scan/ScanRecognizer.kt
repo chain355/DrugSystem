@@ -1,6 +1,7 @@
 package com.example.ticketocr.scan
 
 import com.example.ticketocr.TicketOcrApp
+import com.example.ticketocr.data.ScanPurpose
 import com.example.ticketocr.data.ScanSession
 import com.example.ticketocr.ocr.CodeTextExtractor
 import com.example.ticketocr.util.OcrDebugLog
@@ -25,6 +26,7 @@ object ScanRecognizer {
     suspend fun recognize(
         app: TicketOcrApp,
         paths: List<String>,
+        purpose: String = ScanPurpose.NORMAL,
         onProgress: (Int, String) -> Unit,
     ): ScanSession = withContext(Dispatchers.IO) {
         app.ocrEngine.ensureInitialized()
@@ -35,7 +37,7 @@ object ScanRecognizer {
             decodeWithFallback(app, path).forEach { codes += it to index }
         }
         onProgress(100, "$total/$total")
-        app.scanRepository.saveBatch(paths, codes)
+        app.scanRepository.saveBatch(paths, codes, purpose)
     }
 
     /** 本地优先：ZXing 解码 + 本地 OCR 抽码合并；本地为空才调云端兜底，结果合并去重。 */

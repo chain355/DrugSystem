@@ -190,6 +190,9 @@ class RecordRepository(private val context: Context) {
                 itemJson.put("cloudHeader", JSONArray(item.cloudHeader))
                 itemJson.put("localDropped", item.localDropped)
                 itemJson.put("cloudDropped", item.cloudDropped)
+                val traceCodesJson = JSONArray()
+                item.traceCodes.forEach { codes -> traceCodesJson.put(JSONArray(codes)) }
+                itemJson.put("traceCodes", traceCodesJson)
                 itemsJson.put(itemJson)
             }
             put("items", itemsJson)
@@ -239,6 +242,11 @@ class RecordRepository(private val context: Context) {
                             TableRow(r.getJSONArray(ri).toStringList())
                         }
                     }.orEmpty()
+                    val traceCodes = itemJson.optJSONArray("traceCodes")?.let { arr ->
+                        (0 until arr.length()).map { ti ->
+                            arr.optJSONArray(ti)?.toStringList().orEmpty()
+                        }
+                    }.orEmpty()
                     ItemResult(
                         imagePath = itemJson.optString("imagePath"),
                         imageHash = itemJson.optString("imageHash"),
@@ -251,6 +259,7 @@ class RecordRepository(private val context: Context) {
                         cloudHeader = itemJson.optJSONArray("cloudHeader")?.toStringList().orEmpty(),
                         localDropped = itemJson.optBoolean("localDropped", false),
                         cloudDropped = itemJson.optBoolean("cloudDropped", false),
+                        traceCodes = traceCodes,
                     )
                 }
             }.orEmpty()

@@ -37,12 +37,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ticketocr.inventory.InventoryRepository
 import com.example.ticketocr.ocr.DrugDictionary
 import com.example.ticketocr.ocr.PinyinInitials
 import com.example.ticketocr.prep.PrepRepository
+import com.example.ticketocr.ui.components.CodedTag
 import com.example.ticketocr.ui.components.PrimaryCapsuleButton
 import com.example.ticketocr.ui.components.QuantityInputDialog
 import com.example.ticketocr.ui.components.QuantityMenuPopup
@@ -674,13 +676,23 @@ private fun SellDetailRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    source,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (expired) colors.onSurfaceVariant else colors.onSurface,
+                Row(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        source,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (expired) colors.onSurfaceVariant else colors.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (row.hasCodes) {
+                        CodedTag(Modifier.padding(start = 6.dp))
+                    }
+                }
                 if (showDoneTag) {
                     Text(
                         "已备货",

@@ -148,6 +148,7 @@ object InventoryImporter {
                     .ifBlank { fallbackSupplier }
                     .let { if (it == "无") "" else it }
                 val herb = MatrixSupport.isHerb(col)
+                val traceCodes = if (herb) emptyList() else MatrixSupport.traceCodesOf(col)
                 rows += InventoryRepository.ImportRow(
                     name = name,
                     // 规格是进货价的分键：同供货商同厂家不同规格必须分开记价。
@@ -164,6 +165,7 @@ object InventoryImporter {
                         .let { if (it == "无") "" else it },
                     batch = col.getOrElse(14) { "" }.trim().let { if (it == "无") "" else it },
                     expiry = col.getOrElse(MatrixSupport.F_EXPIRY) { "" }.trim(),
+                    codes = traceCodes,
                 )
             }
         }

@@ -30,7 +30,11 @@ class ScanRepository(private val context: Context) {
     fun getSession(id: String): ScanSession? = sessions.firstOrNull { it.id == id }
 
     /** 提交一批照片与解码出的码，新建一个合集落盘；码按出现顺序去重，保留首个归属照片。 */
-    fun saveBatch(paths: List<String>, codes: List<Pair<String, Int>>): ScanSession {
+    fun saveBatch(
+        paths: List<String>,
+        codes: List<Pair<String, Int>>,
+        purpose: String = ScanPurpose.NORMAL,
+    ): ScanSession {
         val now = System.currentTimeMillis()
         val id = "s_$now"
         val distinct = linkedMapOf<String, Int>()
@@ -45,6 +49,7 @@ class ScanRepository(private val context: Context) {
             startedAt = now,
             codes = distinct.map { ScanCode(it.key, now, it.value) },
             imagePaths = persistedPaths,
+            purpose = purpose,
         )
         sessions.add(session)
         persist()
@@ -262,6 +267,7 @@ class ScanRepository(private val context: Context) {
                         startedAt = obj.optLong("startedAt"),
                         codes = codes,
                         imagePaths = images,
+                        purpose = obj.optString("purpose", ScanPurpose.NORMAL).ifBlank { ScanPurpose.NORMAL },
                     ),
                 )
             }
@@ -285,6 +291,7 @@ class ScanRepository(private val context: Context) {
                 }
                 sessionObj.put("codes", codesArr)
                 sessionObj.put("imagePaths", JSONArray(session.imagePaths))
+                sessionObj.put("purpose", session.purpose)
                 arr.put(sessionObj)
             }
             val rootObj = JSONObject()

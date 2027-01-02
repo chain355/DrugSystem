@@ -174,6 +174,20 @@ class ResultActivity : ComponentActivity() {
                                 onImportInventory = { importInventory(s.record, matrixMem.value) },
                                 onRefresh = { refreshRecognize() },
                                 onDeleteImage = { index -> deleteImage(index) },
+                                onBindTraceCodes = { itemIndex, drugIndex, codes ->
+                                    dirty = true
+                                    matrixMem.value = matrixMem.value.mapIndexed { ii, drugs ->
+                                        if (ii != itemIndex) {
+                                            drugs
+                                        } else {
+                                            drugs.mapIndexed { di, col ->
+                                                if (di != drugIndex) col
+                                                else MatrixSupport.withTraceCodes(col, codes)
+                                            }
+                                        }
+                                    }
+                                    scheduleDraftSave(s.record.id, matrixMem.value)
+                                },
                             )
                         }
                     }

@@ -1,5 +1,6 @@
 package com.example.ticketocr.ui.gallery
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -54,6 +55,7 @@ import coil.compose.AsyncImage
 import com.example.ticketocr.R
 import com.example.ticketocr.TicketOcrApp
 import com.example.ticketocr.data.ScanMode
+import com.example.ticketocr.data.ScanPurpose
 import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelStore
 import com.example.ticketocr.scan.ScanRecognizer
@@ -87,10 +89,17 @@ class GalleryActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PATHS = "extra_paths"
         const val EXTRA_MODE = "extra_mode"
+        /** 追溯码绑定模式：不拉起销库存面板，识别完成后把码值经结果页回传给调用方。 */
+        const val EXTRA_TRACE_BIND = "extra_trace_bind"
+        /** 空预览页进入时自动拉起系统相机拍第一张。 */
+        const val EXTRA_AUTO_CAMERA = "extra_auto_camera"
+        /** 绑定模式回传给票据结果页 / 库存编辑面板的追溯码列表。 */
+        const val EXTRA_RESULT_TRACE_CODES = "extra_result_trace_codes"
     }
 
     private val paths = mutableStateListOf<String>()
     private lateinit var mode: ScanMode
+    private var traceBind = false
 
     /** 本次系统相机拍照的目标文件；回调成功后写入 paths。 */
     private var pendingCapture: File? = null
@@ -127,10 +136,30 @@ class GalleryActivity : ComponentActivity() {
         pendingCapture = null
     }
 
+    /** 绑定模式：等待追溯码结果页返回，再把码值透传给票据结果页 / 库存编辑面板。 */
+    private val scanResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (traceBind) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                val codes = result.data
+                    ?.getStringArrayListExtra(ScanResultActivity.EXTRA_RESULT_CODES)
+                    .orEmpty()
+                setResult(
+                    Activity.RESULT_OK,
+                    Intent().putStringArrayListExtra(EXTRA_RESULT_TRACE_CODES, ArrayList(codes)),
+                )
+            }
+            finish()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mode = intent.getSerializableExtra(EXTRA_MODE) as? ScanMode ?: ScanMode.TICKET
+        traceBind = intent.getBooleanExtra(EXTRA_TRACE_BIND, false)
         paths.addAll(intent.getStringArrayListExtra(EXTRA_PATHS).orEmpty())
+        val autoCamera = intent.getBooleanExtra(EXTRA_AUTO_CAMERA, false)
 
         setContent {
             AppTheme {
@@ -252,8 +281,8 @@ class GalleryActivity : ComponentActivity() {
                     )
                 }
 
-                // 销库存面板放在加载弹窗之后组合，窗口层级在上面；追溯码专属。
-                if (mode == ScanMode.BARCODE) {
+                // 销库存面板放在加载弹窗之后组合，窗口层级在上面；追溯码专属，绑定流程不弹出。
+                if (mode == ScanMode.BARCODE && !traceBind) {
                     SellInventorySheet(
                         visible = showSellSheet,
                         onDismiss = {
@@ -267,6 +296,9 @@ class GalleryActivity : ComponentActivity() {
                 }
                 }
             }
+        }
+        if (autoCamera && paths.isEmpty()) {
+            window.decorView.post { launchCamera() }
         }
     }
 
@@ -313,19 +345,30 @@ class GalleryActivity : ComponentActivity() {
         recognizing = true
         recognizeProgress = 0
         stage = ""
-        // 扫追溯码：点下“开始识别”的同一刻就把销库存面板拉起，识别在后台并行跑。
-        if (mode == ScanMode.BARCODE) showSellSheet = true
+        val bindMode = traceBind && mode == ScanMode.BARCODE
+        // 扫追溯码：点下“开始识别”的同一刻就把销库存面板拉起，识别在后台并行跑；绑定流程除外。
+        if (mode == ScanMode.BARCODE && !bindMode) showSellSheet = true
         lifecycleScope.launch {
             val result = runCatching {
                 when (mode) {
                     ScanMode.BARCODE -> {
-                        val session = ScanRecognizer.recognize(app, paths) { p, s ->
+                        val session = ScanRecognizer.recognize(
+                            app = app,
+                            paths = paths,
+                            purpose = if (bindMode) ScanPurpose.BIND else ScanPurpose.NORMAL,
+                        ) { p, s ->
                             recognizeProgress = p
                             stage = s
                         }
                         withContext(Dispatchers.Main) {
                             recognizing = false
-                            if (showSellSheet) {
+                            if (bindMode) {
+                                scanResultLauncher.launch(
+                                    Intent(this@GalleryActivity, ScanResultActivity::class.java)
+                                        .putExtra(ScanResultActivity.EXTRA_SESSION_ID, session.id)
+                                        .putExtra(ScanResultActivity.EXTRA_BIND_TRACE, true)
+                                )
+                            } else if (showSellSheet) {
                                 // 面板还开着：先记下结果，等面板关闭再进结果页。
                                 pendingSessionId = session.id
                             } else {

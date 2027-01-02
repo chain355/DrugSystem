@@ -5,6 +5,7 @@ import com.example.ticketocr.ocr.DrugDictionary
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -36,7 +37,11 @@ object InventoryRepository {
         val retail50: Double = 0.0,
         val retail10: Double = 0.0,
         val updatedAt: Long = 0L,
+        /** 该库存绑定的追溯码（西药盒码，按顺序扣减；饮片为空）。 */
+        val codes: List<String> = emptyList(),
     ) {
+        val hasCodes: Boolean get() = codes.isNotEmpty()
+
         /** 库存分类名：常用 / 普通 × 西药 / 中药。 */
         val category: String
             get() = (if (common) "常用" else "普通") + (if (herb) "中药" else "西药")
@@ -67,6 +72,7 @@ object InventoryRepository {
         val manufacturer: String,
         val batch: String,
         val expiry: String,
+        val codes: List<String> = emptyList(),
     )
 
     /** 导入结果计数：新增 / 更新条数（用于结果页反馈）。 */
@@ -101,6 +107,8 @@ object InventoryRepository {
         val saleId: String = "",
         /** 已被撤销的流水不再参与库存回滚。 */
         val undone: Boolean = false,
+        /** 本次销售出库扣除的追溯码（无码药品为空）。 */
+        val codes: List<String> = emptyList(),
     ) {
         val isIn: Boolean get() = type == "IN"
     }
@@ -178,6 +186,10 @@ object InventoryRepository {
                     note = o.optString("note"),
                     saleId = o.optString("saleId"),
                     undone = o.optBoolean("undone", false),
+                    codes = o.optJSONArray("codes")?.let { arr ->
+                        (0 until arr.length()).map { idx -> arr.optString(idx).trim() }
+                            .filter { it.isNotEmpty() }.distinct()
+                    }.orEmpty(),
                 )
             }
         }.getOrDefault(emptyList()).sortedByDescending { it.at }
@@ -185,9 +197,13 @@ object InventoryRepository {
 
     private fun appendLogs(context: Context, entries: List<LogEntry>) {
         if (entries.isEmpty()) return
-        val all = logs(context) + entries
+        writeLogFile(context, logs(context) + entries)
+    }
+
+    /** 统一写流水 JSON：所有入口共享同一份字段清单，避免新增字段在撤销/改名路径丢失。 */
+    private fun writeLogFile(context: Context, entries: List<LogEntry>) {
         val arr = JSONArray()
-        all.sortedBy { it.at }.forEach { e ->
+        entries.sortedBy { it.at }.forEach { e ->
             arr.put(
                 JSONObject()
                     .put("at", e.at)
@@ -203,7 +219,8 @@ object InventoryRepository {
                     .put("expiry", e.expiry)
                     .put("note", e.note)
                     .put("saleId", e.saleId)
-                    .put("undone", e.undone),
+                    .put("undone", e.undone)
+                    .put("codes", JSONArray(e.codes)),
             )
         }
         runCatching { logFile(context).writeText(arr.toString(), Charsets.UTF_8) }
@@ -235,6 +252,10 @@ object InventoryRepository {
                     retail50 = o.optDouble("retail50", 0.0),
                     retail10 = o.optDouble("retail10", 0.0),
                     updatedAt = o.optLong("updatedAt", 0L),
+                    codes = o.optJSONArray("codes")?.let { arr ->
+                        (0 until arr.length()).map { idx -> arr.optString(idx).trim() }
+                            .filter { it.isNotEmpty() }.distinct()
+                    }.orEmpty(),
                 )
             }
         }.getOrDefault(emptyList())
@@ -258,7 +279,8 @@ object InventoryRepository {
                     .put("costPrice", i.costPrice)
                     .put("retail50", i.retail50)
                     .put("retail10", i.retail10)
-                    .put("updatedAt", i.updatedAt),
+                    .put("updatedAt", i.updatedAt)
+                    .put("codes", JSONArray(i.codes)),
             )
         }
         runCatching { file(context).writeText(arr.toString(), Charsets.UTF_8) }
@@ -323,6 +345,7 @@ object InventoryRepository {
                     retail50 = retail(price, 5.0),
                     retail10 = retail(price, 25.0),
                     updatedAt = now,
+                    codes = if (herb) emptyList() else row.codes.distinct(),
                 )
             } else {
                 // 同一定位键：库存累加，进货价按新票据覆盖为最新市场价。
@@ -335,6 +358,7 @@ object InventoryRepository {
                     expiry = row.expiry.trim().ifBlank { old.expiry },
                     unit = if (herb) "kg" else "盒",
                     updatedAt = now,
+                    codes = if (herb) emptyList() else (old.codes + row.codes).distinct(),
                 )
             }
             index[key] = item
@@ -352,6 +376,7 @@ object InventoryRepository {
                 manufacturer = row.manufacturer.trim(),
                 batch = row.batch.trim(),
                 expiry = row.expiry.trim(),
+                codes = if (herb) emptyList() else row.codes.distinct(),
             )
         }
         save(context, index.values.sortedWith(compareBy({ it.category }, { it.name })))
@@ -419,6 +444,15 @@ object InventoryRepository {
     /** 库存文件的最后写入时间；0 表示从未导入。 */
     fun lastModified(context: Context): Long = file(context).lastModified()
 
+    /** 按本次销售数量从库存码列表头部分离出要写入销售流水的追溯码。 */
+    private fun splitCodes(item: Item, qty: Double, remainingStock: Double): Pair<List<String>, List<String>> {
+        val codes = item.codes
+        if (codes.isEmpty() || item.herb) return emptyList<String>() to emptyList()
+        if (remainingStock <= 1e-9) return codes.toList() to emptyList()
+        val count = qty.roundToInt().coerceAtLeast(1).coerceAtMost(codes.size)
+        return codes.take(count) to codes.drop(count)
+    }
+
     /**
      * 销售出库：按定位键扣减库存并写一条 OUT 流水（带日期）。
      * @return 更新后的条目；数量非法或库存不足时返回 null。
@@ -442,7 +476,9 @@ object InventoryRepository {
         if (idx < 0) return null
         val old = list[idx]
         if (qty > old.stock) return null
-        val newItem = old.copy(stock = old.stock - qty, updatedAt = at)
+        val remaining = (old.stock - qty).coerceAtLeast(0.0)
+        val (soldCodes, leftCodes) = splitCodes(old, qty, remaining)
+        val newItem = old.copy(stock = remaining, codes = leftCodes, updatedAt = at)
         list[idx] = newItem
         save(context, list.sortedWith(compareBy({ it.category }, { it.name })))
         appendLogs(
@@ -461,6 +497,7 @@ object InventoryRepository {
                     batch = old.batch,
                     expiry = old.expiry,
                     note = note,
+                    codes = soldCodes,
                 ),
             ),
         )
@@ -499,7 +536,9 @@ object InventoryRepository {
         val old = list[idx]
         if (qty > old.stock + 1e-9) return null
         val saleId = "S$at-${(1000..9999).random()}"
-        list[idx] = old.copy(stock = (old.stock - qty).coerceAtLeast(0.0), updatedAt = at)
+        val remaining = (old.stock - qty).coerceAtLeast(0.0)
+        val (soldCodes, leftCodes) = splitCodes(old, qty, remaining)
+        list[idx] = old.copy(stock = remaining, codes = leftCodes, updatedAt = at)
         save(context, list.sortedWith(compareBy({ it.category }, { it.name })))
         appendLogs(
             context,
@@ -518,6 +557,7 @@ object InventoryRepository {
                     expiry = old.expiry,
                     note = note,
                     saleId = saleId,
+                    codes = soldCodes,
                 ),
             ),
         )
@@ -585,6 +625,7 @@ object InventoryRepository {
         if (plan.isEmpty()) return null
         val totalBefore = list.filter { it.name.trim() == name.trim() }.sumOf { it.stock }
         val saleId = "S$at-${(1000..9999).random()}"
+        val soldCodesList = mutableListOf<List<String>>()
         plan.forEach { line ->
             val idx = list.indexOfFirst {
                 keyOf(it.name, it.spec, it.supplier, it.manufacturer, it.herb, it.batch, it.expiry) ==
@@ -598,18 +639,28 @@ object InventoryRepository {
                         line.item.expiry,
                     )
             }
-            if (idx >= 0) list[idx] = list[idx].copy(stock = list[idx].stock - line.qty, updatedAt = at)
+            if (idx >= 0) {
+                val current = list[idx]
+                val remaining = (current.stock - line.qty).coerceAtLeast(0.0)
+                val (soldCodes, leftCodes) = splitCodes(current, line.qty, remaining)
+                soldCodesList.add(soldCodes)
+                list[idx] = current.copy(stock = remaining, codes = leftCodes, updatedAt = at)
+            } else {
+                soldCodesList.add(emptyList())
+            }
         }
         val remainingTotal = list.filter { it.name.trim() == name.trim() }.sumOf { it.stock }
         if (remainingTotal <= 1e-9) {
             for (i in list.indices) {
-                if (list[i].name.trim() == name.trim()) list[i] = list[i].copy(stock = 0.0, updatedAt = at)
+                if (list[i].name.trim() == name.trim()) {
+                    list[i] = list[i].copy(stock = 0.0, codes = emptyList(), updatedAt = at)
+                }
             }
         }
         save(context, list.sortedWith(compareBy({ it.category }, { it.name })))
         appendLogs(
             context,
-            plan.map { line ->
+            plan.mapIndexed { index, line ->
                 LogEntry(
                     at = at,
                     type = "OUT",
@@ -624,6 +675,7 @@ object InventoryRepository {
                     expiry = line.item.expiry,
                     note = note,
                     saleId = saleId,
+                    codes = soldCodesList.getOrElse(index) { emptyList() },
                 )
             },
         )
@@ -645,7 +697,12 @@ object InventoryRepository {
                     it.supplier == log.supplier && it.manufacturer == log.manufacturer &&
                     it.batch == log.batch && it.expiry == log.expiry
             }
-            if (idx >= 0) list[idx] = list[idx].copy(stock = list[idx].stock + log.qty)
+            if (idx >= 0) {
+                list[idx] = list[idx].copy(
+                    stock = list[idx].stock + log.qty,
+                    codes = (list[idx].codes + log.codes).distinct(),
+                )
+            }
         }
         save(context, list.sortedWith(compareBy({ it.category }, { it.name })))
         // 撤销整单后立刻同步备货状态，不用等下次进入备货页再扫描。
@@ -654,23 +711,7 @@ object InventoryRepository {
         }
         // 重写流水：同 saleId 的记录标记 undone。
         val rewritten = allLogs.map { if (it.saleId == saleId) it.copy(undone = true) else it }
-        runCatching {
-            logFile(context).writeText(
-                JSONArray().also { arr ->
-                    rewritten.sortedBy { it.at }.forEach { e ->
-                        arr.put(
-                            JSONObject().put("at", e.at).put("type", e.type).put("name", e.name)
-                                .put("spec", e.spec).put("unit", e.unit).put("qty", e.qty)
-                                .put("price", e.price).put("supplier", e.supplier)
-                                .put("manufacturer", e.manufacturer).put("batch", e.batch)
-                                .put("expiry", e.expiry).put("note", e.note)
-                                .put("saleId", e.saleId).put("undone", e.undone),
-                        )
-                    }
-                }.toString(),
-                Charsets.UTF_8,
-            )
-        }
+        writeLogFile(context, rewritten)
         return true
     }
 
@@ -695,28 +736,15 @@ object InventoryRepository {
         }
         // 找不到原批次/效期的库存行时不能只把流水标撤销，否则会出现“流水已撤、库存没回”的账实不符。
         if (target < 0) return false
-        list[target] = list[target].copy(stock = list[target].stock + entry.qty)
+        list[target] = list[target].copy(
+            stock = list[target].stock + entry.qty,
+            codes = (list[target].codes + entry.codes).distinct(),
+        )
         save(context, list.sortedWith(compareBy({ it.category }, { it.name })))
         runCatching { com.example.ticketocr.prep.PrepRepository.onStockIncreased(context, entry.name) }
         val rewritten = allLogs.toMutableList()
         rewritten[idx] = rewritten[idx].copy(undone = true)
-        runCatching {
-            logFile(context).writeText(
-                JSONArray().also { arr ->
-                    rewritten.sortedBy { it.at }.forEach { e ->
-                        arr.put(
-                            JSONObject().put("at", e.at).put("type", e.type).put("name", e.name)
-                                .put("spec", e.spec).put("unit", e.unit).put("qty", e.qty)
-                                .put("price", e.price).put("supplier", e.supplier)
-                                .put("manufacturer", e.manufacturer).put("batch", e.batch)
-                                .put("expiry", e.expiry).put("note", e.note)
-                                .put("saleId", e.saleId).put("undone", e.undone),
-                        )
-                    }
-                }.toString(),
-                Charsets.UTF_8,
-            )
-        }
+        writeLogFile(context, rewritten)
         return true
     }
 
@@ -732,7 +760,13 @@ object InventoryRepository {
             if (item.name.trim() != oldTrim) item
             else {
                 changed++
-                item.copy(name = newTrim, herb = herb, common = common, unit = if (herb) "kg" else "盒")
+                item.copy(
+                    name = newTrim,
+                    herb = herb,
+                    common = common,
+                    unit = if (herb) "kg" else "盒",
+                    codes = if (herb) emptyList() else item.codes,
+                )
             }
         }
         if (changed > 0) save(context, updated.sortedWith(compareBy({ it.category }, { it.name })))
@@ -785,25 +819,8 @@ object InventoryRepository {
 
     /** 重写流水文件（保持私有目录存储）。 */
     private fun replaceLogs(context: Context, transform: (LogEntry) -> LogEntry) {
-        val all = logs(context)
-        val rewritten = all.map(transform)
-        runCatching {
-            logFile(context).writeText(
-                JSONArray().also { arr ->
-                    rewritten.sortedBy { it.at }.forEach { e ->
-                        arr.put(
-                            JSONObject().put("at", e.at).put("type", e.type).put("name", e.name)
-                                .put("spec", e.spec).put("unit", e.unit).put("qty", e.qty)
-                                .put("price", e.price).put("supplier", e.supplier)
-                                .put("manufacturer", e.manufacturer).put("batch", e.batch)
-                                .put("expiry", e.expiry).put("note", e.note)
-                                .put("saleId", e.saleId).put("undone", e.undone),
-                        )
-                    }
-                }.toString(),
-                Charsets.UTF_8,
-            )
-        }
+        val rewritten = logs(context).map(transform)
+        writeLogFile(context, rewritten)
     }
 
     /** 建议零售价：进货价 ÷ 除数，保留一位小数。 */
