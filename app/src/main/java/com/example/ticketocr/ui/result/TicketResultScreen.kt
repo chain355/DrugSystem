@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -223,6 +225,9 @@ fun TicketResultScreen(
     // 图片选择模式：进入后照片可勾选，底部出现删除胶囊按钮。
     var selectMode by remember { mutableStateOf(false) }
     var selectedImages by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    // 照片流末尾追加按钮：必须作为 pageBlur 录制子树的兄弟节点叠加，不能放进正文内自采样。
+    val showPhotoAppend = !selectMode && (onAddImage != null || onRetakePhoto != null)
+    var photoRowTopPx by remember { mutableStateOf(0) }
     val allSelected = selectedImages.isNotEmpty() &&
         selectedImages.size == record.imagePaths.size
     // 上下布局：当前聚焦的票据区块，用于照片边框高亮。
@@ -467,6 +472,7 @@ fun TicketResultScreen(
                 state = photoScroll,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { photoRowTopPx = it.positionInRoot().y.toInt() }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -538,14 +544,9 @@ fun TicketResultScreen(
                         }
                     }
                 }
-                if (!selectMode && (onAddImage != null || onRetakePhoto != null)) {
-                    item(key = "photo_append_actions") {
-                        PhotoStreamAppendButtons(
-                            backdrop = glassBackdrop.backdrop,
-                            onAddImage = onAddImage ?: {},
-                            onRetakePhoto = onRetakePhoto ?: {},
-                        )
-                    }
+                if (showPhotoAppend) {
+                    // 给右侧悬浮追加按钮预留滚动空间，滑到底时最后一张缩略图不被遮挡。
+                    item(key = "photo_append_inset") { Spacer(Modifier.width(144.dp)) }
                 }
             }
         }
@@ -655,6 +656,19 @@ fun TicketResultScreen(
         }
 
     }
+    }
+
+    // 照片流追加按钮：挂在正文录制子树之外，作为兄弟节点消费 pageBlur 源，既有真实模糊又不自采样。
+    if (showPhotoAppend && record.imagePaths.isNotEmpty() && photoRowTopPx > 0) {
+        PhotoStreamAppendButtons(
+            backdrop = glassBackdrop.backdrop,
+            onAddImage = onAddImage ?: {},
+            onRetakePhoto = onRetakePhoto ?: {},
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset { IntOffset(0, photoRowTopPx) }
+                .padding(top = 12.dp, end = 16.dp),
+        )
     }
 
     // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。

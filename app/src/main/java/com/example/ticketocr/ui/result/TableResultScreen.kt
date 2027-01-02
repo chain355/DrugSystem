@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -55,7 +57,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +69,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -185,6 +190,9 @@ fun TableResultScreen(
 
     var selectMode by remember { mutableStateOf(false) }
     var selectedImages by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    // 照片流末尾追加按钮：作为 pageBlur 录制子树的兄弟节点叠加，避免在正文内自采样。
+    val showPhotoAppend = !selectMode && (onAddImage != null || onRetakePhoto != null)
+    var photoRowTopPx by remember { mutableStateOf(0) }
     val allSelected = selectedImages.isNotEmpty() &&
         selectedImages.size == record.imagePaths.size
     var currentItem by remember { mutableStateOf(0) }
@@ -311,6 +319,7 @@ fun TableResultScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { photoRowTopPx = it.positionInRoot().y.toInt() }
                     .horizontalScroll(photoScroll)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -374,12 +383,8 @@ fun TableResultScreen(
                         }
                     }
                 }
-                if (!selectMode && (onAddImage != null || onRetakePhoto != null)) {
-                    PhotoStreamAppendButtons(
-                        backdrop = glassBackdrop.backdrop,
-                        onAddImage = onAddImage ?: {},
-                        onRetakePhoto = onRetakePhoto ?: {},
-                    )
+                if (showPhotoAppend) {
+                    Spacer(Modifier.width(144.dp))
                 }
             }
         }
@@ -454,6 +459,19 @@ fun TableResultScreen(
         }
 
     }
+    }
+
+    // 照片流追加按钮：位于正文录制子树之外，消费 pageBlur 源获得真实模糊而不自采样。
+    if (showPhotoAppend && record.imagePaths.isNotEmpty() && photoRowTopPx > 0) {
+        PhotoStreamAppendButtons(
+            backdrop = glassBackdrop.backdrop,
+            onAddImage = onAddImage ?: {},
+            onRetakePhoto = onRetakePhoto ?: {},
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset { IntOffset(0, photoRowTopPx) }
+                .padding(top = 12.dp, end = 16.dp),
+        )
     }
 
     // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。
