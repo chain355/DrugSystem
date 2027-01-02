@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -561,6 +562,8 @@ private fun SuccessScreen(
     // 照片流末尾追加按钮：作为 pageBlur 录制子树之外的兄弟节点，避免在正文内自采样。
     val showPhotoAppend = !selectMode && !bindMode && (onAddImage != null || onRetakePhoto != null)
     var photoRowTopPx by remember { mutableStateOf(0) }
+    var photoRowHeightPx by remember { mutableStateOf(0) }
+    var appendButtonHeightPx by remember { mutableStateOf(0) }
     val allSelected = selectedImages.isNotEmpty() &&
         selectedImages.size == session.imagePaths.size
 
@@ -663,7 +666,10 @@ private fun SuccessScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { photoRowTopPx = it.positionInRoot().y.toInt() }
+                    .onGloballyPositioned {
+                        photoRowTopPx = it.positionInRoot().y.toInt()
+                        photoRowHeightPx = it.size.height
+                    }
                     .horizontalScroll(photoScroll)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -814,8 +820,13 @@ private fun SuccessScreen(
                 onRetakePhoto = onRetakePhoto ?: {},
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, photoRowTopPx) }
-                    .padding(top = 12.dp, end = 16.dp),
+                    .onSizeChanged { appendButtonHeightPx = it.height }
+                    .offset {
+                        // 整组按钮与照片流垂直中线对齐。
+                        val centered = photoRowTopPx + (photoRowHeightPx - appendButtonHeightPx) / 2
+                        IntOffset(0, centered)
+                    }
+                    .padding(end = 16.dp),
             )
         }
         // 底部操作区叠在正文之上，不铺不透明底色；正文可滚到按钮后方供原生模糊采样。

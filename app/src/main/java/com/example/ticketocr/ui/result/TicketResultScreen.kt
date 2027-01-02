@@ -228,6 +228,8 @@ fun TicketResultScreen(
     // 照片流末尾追加按钮：必须作为 pageBlur 录制子树的兄弟节点叠加，不能放进正文内自采样。
     val showPhotoAppend = !selectMode && (onAddImage != null || onRetakePhoto != null)
     var photoRowTopPx by remember { mutableStateOf(0) }
+    var photoRowHeightPx by remember { mutableStateOf(0) }
+    var appendButtonHeightPx by remember { mutableStateOf(0) }
     val allSelected = selectedImages.isNotEmpty() &&
         selectedImages.size == record.imagePaths.size
     // 上下布局：当前聚焦的票据区块，用于照片边框高亮。
@@ -472,7 +474,10 @@ fun TicketResultScreen(
                 state = photoScroll,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { photoRowTopPx = it.positionInRoot().y.toInt() }
+                    .onGloballyPositioned {
+                        photoRowTopPx = it.positionInRoot().y.toInt()
+                        photoRowHeightPx = it.size.height
+                    }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -666,8 +671,13 @@ fun TicketResultScreen(
             onRetakePhoto = onRetakePhoto ?: {},
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(0, photoRowTopPx) }
-                .padding(top = 12.dp, end = 16.dp),
+                .onSizeChanged { appendButtonHeightPx = it.height }
+                .offset {
+                    // 整组按钮与照片流垂直中线对齐。
+                    val centered = photoRowTopPx + (photoRowHeightPx - appendButtonHeightPx) / 2
+                    IntOffset(0, centered)
+                }
+                .padding(end = 16.dp),
         )
     }
 

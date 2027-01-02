@@ -193,6 +193,8 @@ fun TableResultScreen(
     // 照片流末尾追加按钮：作为 pageBlur 录制子树的兄弟节点叠加，避免在正文内自采样。
     val showPhotoAppend = !selectMode && (onAddImage != null || onRetakePhoto != null)
     var photoRowTopPx by remember { mutableStateOf(0) }
+    var photoRowHeightPx by remember { mutableStateOf(0) }
+    var appendButtonHeightPx by remember { mutableStateOf(0) }
     val allSelected = selectedImages.isNotEmpty() &&
         selectedImages.size == record.imagePaths.size
     var currentItem by remember { mutableStateOf(0) }
@@ -319,7 +321,10 @@ fun TableResultScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { photoRowTopPx = it.positionInRoot().y.toInt() }
+                    .onGloballyPositioned {
+                        photoRowTopPx = it.positionInRoot().y.toInt()
+                        photoRowHeightPx = it.size.height
+                    }
                     .horizontalScroll(photoScroll)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -469,8 +474,13 @@ fun TableResultScreen(
             onRetakePhoto = onRetakePhoto ?: {},
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(0, photoRowTopPx) }
-                .padding(top = 12.dp, end = 16.dp),
+                .onSizeChanged { appendButtonHeightPx = it.height }
+                .offset {
+                    // 整组按钮与照片流垂直中线对齐。
+                    val centered = photoRowTopPx + (photoRowHeightPx - appendButtonHeightPx) / 2
+                    IntOffset(0, centered)
+                }
+                .padding(end = 16.dp),
         )
     }
 
