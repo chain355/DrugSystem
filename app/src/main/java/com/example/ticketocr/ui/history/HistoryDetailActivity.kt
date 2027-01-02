@@ -1,21 +1,25 @@
 package com.example.ticketocr.ui.history
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.example.ticketocr.TicketOcrApp
+import com.example.ticketocr.data.ScanMode
 import com.example.ticketocr.data.TicketRecord
 import com.example.ticketocr.export.DocxExporter
 import com.example.ticketocr.export.TicketTxtExporter
 import com.example.ticketocr.inventory.InventoryImporter
 import com.example.ticketocr.model.AppModel
 import com.example.ticketocr.model.ModelStore
+import com.example.ticketocr.ui.gallery.GalleryActivity
 import com.example.ticketocr.ui.result.MatrixSupport
 import com.example.ticketocr.ui.result.RecognizeCoordinator
 import com.example.ticketocr.ui.result.RecognizeLoadingPanel
@@ -62,6 +66,23 @@ class HistoryDetailActivity : ComponentActivity() {
 
     private data class RecognizeLoading(val progress: Int, val stage: String)
 
+    /** 预览页追加照片识别完成后回到详情页，重新读取落盘记录刷新页面。 */
+    private val appendPhotoLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val id = record?.id ?: return@registerForActivityResult
+            val refreshed = (application as TicketOcrApp).repository.get(id)
+            if (refreshed != null) {
+                record = refreshed
+                matrix = MatrixSupport.build(refreshed)
+                tableDrafts = buildTableDrafts(refreshed)
+                dirty = false
+                Toast.makeText(this, "已添加并识别新照片", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra(EXTRA_ID)
@@ -102,6 +123,8 @@ class HistoryDetailActivity : ComponentActivity() {
                                 onExport = { exportTable() },
                                 onRefresh = { refresh() },
                                 onDeleteImage = { index -> removeTableImage(index) },
+                                onAddImage = { launchAppendPhoto(autoPick = true) },
+                                onRetakePhoto = { launchAppendPhoto(autoPick = false) },
                             )
                         } else {
                         TicketResultScreen(
@@ -153,6 +176,21 @@ class HistoryDetailActivity : ComponentActivity() {
                         onImportInventory = { importInventory() },
                         onRefresh = { refresh() },
                         onDeleteImage = { index -> deleteImage(index) },
+                        onBindTraceCodes = { itemIndex, drugIndex, codes ->
+                            dirty = true
+                            matrix = matrix.mapIndexed { ii, drugs ->
+                                if (ii != itemIndex) {
+                                    drugs
+                                } else {
+                                    drugs.mapIndexed { di, col ->
+                                        if (di != drugIndex) col
+                                        else MatrixSupport.withTraceCodes(col, codes)
+                                    }
+                                }
+                            }
+                        },
+                        onAddImage = { launchAppendPhoto(autoPick = true) },
+                        onRetakePhoto = { launchAppendPhoto(autoPick = false) },
                         )
                         }
                     }
@@ -195,6 +233,39 @@ class HistoryDetailActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * 从历史详情发起追加照片：先静默保存当前编辑，再打开预览页自动拉起相册或系统相机；
+     * 识别完成后新照片与新结果追加到原记录末尾，不新增重复历史条目。
+     */
+    private fun launchAppendPhoto(autoPick: Boolean) {
+        val current = record ?: return
+        persistEditsSilently(current)
+        val mode = if (current.isTableOnly) ScanMode.TABLE else ScanMode.TICKET
+        val intent = Intent(this, GalleryActivity::class.java).apply {
+            putExtra(GalleryActivity.EXTRA_MODE, mode)
+            putExtra(GalleryActivity.EXTRA_APPEND_RECORD_ID, current.id)
+            if (autoPick) putExtra(GalleryActivity.EXTRA_AUTO_PICK, true)
+            else putExtra(GalleryActivity.EXTRA_AUTO_CAMERA, true)
+        }
+        appendPhotoLauncher.launch(intent)
+    }
+
+    /** 追加照片前把当前详情页编辑落盘，避免返回刷新时丢掉已改内容。 */
+    private fun persistEditsSilently(current: TicketRecord) {
+        runCatching {
+            val edited = if (current.isTableOnly) {
+                applyTableDrafts(current, tableDrafts)
+            } else {
+                MatrixSupport.applyMatrix(current, matrix)
+            }
+            (application as TicketOcrApp).repository.update(edited)
+            record = edited
+            if (current.isTableOnly) tableDrafts = buildTableDrafts(edited)
+            else matrix = MatrixSupport.build(edited)
+        }
+        dirty = false
     }
 
     /** 把当前明细写入本地库存库，并用弹窗明确告知成功条数或失败原因。 */
