@@ -68,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.ticketocr.ui.components.SheetGlassBox
 import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.effect.CouiGlassPanelDefaults
 import com.itos.coui.effect.couiGlassPanel
 import com.itos.coui.shape.CouiShape
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -269,6 +270,15 @@ fun SellInventorySheet(
             } else null
         }
         val soldShape = remember { CouiShape(14.dp, 2f) }
+        // 小面积悬浮卡背后是深色药品列表，默认深色玻璃材质（blurRadius 120px + 70% 深色叠加）
+        // 会把列表内容压成不透明深色块；这里沿用 COUI 原生玻璃着色器，仅降低着色/模糊强度让底层内容可见。
+        val soldGlassMaterial = CouiGlassPanelDefaults.material(dark).let { base ->
+            base.copy(
+                firstColor = base.firstColor.copy(alpha = 0.12f),
+                secondColor = base.secondColor.copy(alpha = 0.24f),
+                blurRadius = 44f,
+            )
+        }
         SheetGlassBox(
             background = sheetBackground,
             // 固定高度：sheet 内容槽按 wrap 测量，内部 weight 列表必须有界，否则列表高度会塌成 0。
@@ -465,12 +475,13 @@ fun SellInventorySheet(
                                 renderer = glassRenderer,
                                 dark = dark,
                                 shape = soldShape,
+                                material = soldGlassMaterial,
                             )
                     } else {
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .background(colors.sheetContainer, RoundedCornerShape(14.dp))
+                            .background(colors.sheetContainer.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
                     }
                     Column(
                         modifier = soldModifier
