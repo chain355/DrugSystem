@@ -97,7 +97,9 @@ class HistoryDetailActivity : ComponentActivity() {
         tableDrafts = buildTableDrafts(current)
 
         setContent {
-            AppTheme {
+            // 结果页模板自带 PageGlassBackdropSource + ProvideCouiMenuBackdrop 局部采样源；
+            // 关闭 AppTheme 的整窗录制层，避免与页面采样/模糊按钮叠层导致进入详情页崩溃。
+            AppTheme(menuBackdrop = false) {
                 val currentRecord = record
                 when {
                     loading != null -> RecognizeLoadingPanel(
